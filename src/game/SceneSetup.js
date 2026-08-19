@@ -1,0 +1,85 @@
+import * as THREE from 'three';
+
+// Crée le renderer + la caméra, partagés entre tous les modes de jeu (une seule paire
+// pour toute la durée de vie de la page — chaque mode gère sa propre THREE.Scene et
+// repositionne cette même caméra via sa propre instance de ThirdPersonCamera).
+export function createRenderer(canvas) {
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: false });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.BasicShadowMap; // ombres simples, pas de PCF coûteux
+
+  const camera = new THREE.PerspectiveCamera(
+    62,
+    window.innerWidth / window.innerHeight,
+    0.1,
+    140
+  );
+
+  window.addEventListener('resize', () => {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+  });
+
+  return { renderer, camera };
+}
+
+// Construit une scène de base (brouillard + éclairage "PS1") pour un mode donné.
+// `skyColor` pilote à la fois le fond et le brouillard pour une ambiance cohérente.
+export function createSceneWithFog(skyColor, fogNear, fogFar, { ambientIntensity = 0.65, sunIntensity = 0.9 } = {}) {
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(skyColor);
+  scene.fog = new THREE.Fog(skyColor, fogNear, fogFar);
+
+  const ambient = new THREE.AmbientLight(0xffffff, ambientIntensity);
+  scene.add(ambient);
+
+  const sun = new THREE.DirectionalLight(0xfff2d0, sunIntensity);
+  sun.position.set(12, 22, 8);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(1024, 1024);
+  sun.shadow.camera.left = -40;
+  sun.shadow.camera.right = 40;
+  sun.shadow.camera.top = 40;
+  sun.shadow.camera.bottom = -40;
+  sun.shadow.camera.far = 80;
+  sun.shadow.bias = -0.002;
+  scene.add(sun);
+  scene.add(sun.target);
+
+  // Légère lumière de contre-jour froide pour éviter les zones d'ombre trop plates
+  const fill = new THREE.HemisphereLight(skyColor, 0x33251a, 0.4);
+  scene.add(fill);
+
+  return { scene, ambient, sun };
+}
+
+// Libère les ressources GPU (géométries, matériaux, shadow maps, buffers d'InstancedMesh)
+// de tout un sous-arbre de scène avant de l'abandonner. Nécessaire EN PLUS du simple
+// abandon JS (`activeMode = null` puis GC) : le garbage collector libère bien les objets
+// THREE.* eux-mêmes, mais PAS les ressources WebGL (VBO/IBO, programmes de shader
+// compilés, shadow maps) que WebGLRenderer a allouées pour eux — seul un appel explicite
+// à `.dispose()` déclenche cette libération côté GPU (fuite classique Three.js, cf. la
+// FAQ officielle "How to dispose of objects"). Chaque mode recrée sa THREE.Scene
+// entièrement à chaque lancement/relance (voir CLAUDE.md, "Architecture multi-mode") :
+// sans cet appel, chaque RECOMMENCER ou aller-retour menu <-> mode accumule
+// indéfiniment des ressources GPU jamais libérées (audit du bug Z/S, voir CLAUDE.md
+// "Pièges connus"). Réutiliser un même matériau/géométrie sur la scène SUIVANTE après
+// dispose() reste sûr : Three.js recompile simplement le programme au prochain rendu.
+export function disposeObject3D(root) {
+  root.traverse((obj) => {
+    if (obj.geometry) obj.geometry.dispose();
+    if (obj.material) {
+      const materials = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const m of materials) m.dispose();
+    }
+    // InstancedMesh (entre autres) expose son propre dispose() pour libérer les buffers
+    // d'instance (matrice/couleur par instance), indépendants de geometry/material.
+    if (obj.isInstancedMesh && typeof obj.dispose === 'function') obj.dispose();
+    // Shadow map d'une lumière : allouée paresseusement par le renderer au premier rendu
+    // d'ombre, jamais libérée automatiquement sinon.
+    if (obj.isLight && obj.shadow && obj.shadow.map) obj.shadow.map.dispose();
+  });
+}

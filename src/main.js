@@ -1,0 +1,574 @@
+import * as THREE from 'three';
+import { createRenderer } from './game/SceneSetup.js';
+import { InputManager } from './game/InputManager.js';
+import { KeyBindingsStore } from './game/KeyBindings.js';
+import { HUD } from './ui/HUD.js';
+import { KartingHUD, formatTime } from './ui/KartingHUD.js';
+import { SuperHeroHUD } from './ui/SuperHeroHUD.js';
+import { FPSHUD } from './ui/FPSHUD.js';
+import { ControlsMenu } from './ui/ControlsMenu.js';
+import { AudioMenu } from './ui/AudioMenu.js';
+import { InputDebug } from './ui/InputDebug.js';
+import { AudioManager } from './audio/AudioManager.js';
+import { AdventureMode } from './modes/adventure/AdventureMode.js';
+import { KartingMode } from './modes/karting/KartingMode.js';
+import { SuperHeroMode } from './modes/superhero/SuperHeroMode.js';
+import { FPSMode } from './modes/fps/FPSMode.js';
+import { LeaderboardStore, GAME_IDS } from './game/Leaderboard.js';
+import { LeaderboardUI } from './ui/LeaderboardUI.js';
+
+// --- Coeur partagé entre tous les modes (voir CLAUDE.md, "Architecture multi-mode") ---
+const canvas = document.getElementById('game-canvas');
+const { renderer, camera } = createRenderer(canvas);
+const keyBindings = new KeyBindingsStore();
+const input = new InputManager(canvas, keyBindings);
+const hud = new HUD();
+const kartingHud = new KartingHUD();
+const heroHud = new SuperHeroHUD();
+const fpsHud = new FPSHUD();
+const audio = new AudioManager();
+const controlsMenu = new ControlsMenu(keyBindings, input);
+const inputDebug = new InputDebug(input, keyBindings); // panneau F1, voir CLAUDE.md
+const audioMenu = new AudioMenu(audio);
+const leaderboard = new LeaderboardStore();
+const leaderboardUI = new LeaderboardUI(leaderboard, audio);
+
+// Petit feedback sonore générique sur tous les boutons de l'UI (menus, écrans de fin...).
+for (const btn of document.querySelectorAll('button')) {
+  btn.addEventListener('click', () => audio.menuSelect());
+}
+
+let clock = new THREE.Clock();
+
+// --- Chronomètre de partie (générique, 4 modes) — voir CLAUDE.md, section Score et
+// leaderboard arcade / Chronomètre. Mesure le temps RÉEL (horloge murale, `performance.now()`)
+// entre le lancement d'un mode et sa fin, en excluant explicitement le temps passé en pause :
+// `togglePause()`/`resumeFromPause()` alimentent `runPausedAccumMs`. Sert de source de temps
+// pour Aventure/Super-héros (qui n'exposent aujourd'hui aucune donnée de timing propre dans
+// leurs callbacks) SANS toucher à ces deux fichiers de mode. Karting (`player.finishTime`,
+// déjà précis et utilisé ailleurs) et le FPS (son propre chronomètre interne, arrêté pile au
+// moment où le boss meurt plutôt qu'à la transition d'écran, voir FPSMode.js) ont une source
+// plus précise et ne dépendent pas de celle-ci pour leur score — seule l'aventure/le
+// super-héros s'en servent réellement.
+let runStartTime = 0;
+let runPausedAccumMs = 0;
+let pauseStartedAt = 0;
+
+function startRunTimer() {
+  runStartTime = performance.now();
+  runPausedAccumMs = 0;
+}
+
+function getRunElapsedSeconds() {
+  return Math.max(0, (performance.now() - runStartTime - runPausedAccumMs) / 1000);
+}
+
+// --- Machine à états de l'application (menu / mode actif / overlays) ---
+const App = {
+  MENU: 'menu',
+  ADVENTURE: 'adventure',
+  KARTING: 'karting',
+  SUPERHERO: 'superhero',
+  FPS: 'fps',
+  OPTIONS: 'options',
+  CONTROLS: 'controls',
+  AUDIO: 'audio',
+  PAUSE: 'pause',
+  LEADERBOARD_SELECT: 'leaderboard-select',
+  LEADERBOARD_LIST: 'leaderboard-list',
+};
+
+let appState = App.MENU;
+let previousAppState = App.MENU; // pour savoir où revenir depuis OPTIONS/CONTROLS/PAUSE
+let activeMode = null; // instance AdventureMode ou KartingMode actuellement jouée
+let pausedMode = null; // mode en pause (mis de côté, pas détruit) pendant App.PAUSE
+
+// --- Ecrans ---
+const screens = {
+  menu: document.getElementById('screen-menu'),
+  options: document.getElementById('screen-options'),
+  controls: document.getElementById('screen-controls'),
+  audio: document.getElementById('screen-audio'),
+  gameover: document.getElementById('screen-gameover'),
+  victory: document.getElementById('screen-victory'),
+  raceResults: document.getElementById('screen-race-results'),
+  pause: document.getElementById('screen-pause'),
+  heroFailed: document.getElementById('screen-hero-failed'),
+  heroComplete: document.getElementById('screen-hero-complete'),
+  fpsGameover: document.getElementById('screen-fps-gameover'),
+  fpsVictory: document.getElementById('screen-fps-victory'),
+  leaderboardSelect: document.getElementById('screen-leaderboard-select'),
+  leaderboardList: document.getElementById('screen-leaderboard-list'),
+};
+
+// --- Recommencer (touche R, action globale "restart") ---
+// Pendant une partie : maintenir la touche ~0.6s (anti-appui accidentel, voir
+// CLAUDE.md). Depuis le menu pause : effet immédiat, comme le bouton RECOMMENCER (le
+// joueur a déjà l'intention explicite d'être dans ce menu).
+const RESTART_HOLD_DURATION = 0.6;
+const restartHoldIndicator = document.getElementById('restart-hold-indicator');
+const restartHoldBar = document.getElementById('restart-hold-bar');
+const restartHoldKeyEl = document.getElementById('restart-hold-key');
+let restartHoldTime = 0;
+let restartArmed = true; // false tant que R reste maintenue après un déclenchement (évite la reprise en boucle)
+
+function hideAllScreens() {
+  for (const el of Object.values(screens)) el.classList.add('hidden');
+  hud.hide();
+  kartingHud.hide();
+  heroHud.hide();
+  fpsHud.hide();
+}
+
+function refreshTitleHint() {
+  const g = (id) => keyBindings.getLabel(id);
+  document.getElementById('controls-hint-text').textContent =
+    `${g('moveForward')}${g('moveLeft')}${g('moveBackward')}${g('moveRight')}: déplacement — ` +
+    `${g('jump')}: saut — ${g('run')}: courir — ${g('attack')} / Clic gauche: attaque — ` +
+    `${g('restart')} (maintenu): recommencer`;
+  restartHoldKeyEl.textContent = g('restart');
+}
+refreshTitleHint();
+keyBindings.ready?.then(refreshTitleHint);
+
+// --- Navigation : menu principal ---
+function goToMenu() {
+  disposeActiveMode();
+  hideAllScreens();
+  screens.menu.classList.remove('hidden');
+  audio.stopMusic();
+  appState = App.MENU;
+  refreshTitleHint();
+}
+
+function disposeActiveMode() {
+  if (activeMode) {
+    activeMode.dispose();
+    activeMode = null;
+  }
+  if (pausedMode) {
+    pausedMode.dispose();
+    pausedMode = null;
+  }
+}
+
+// --- Score + leaderboard arcade (voir CLAUDE.md, section Leaderboard) ---
+// Formules volontairement simples (pas de multiplicateurs/combo) : juste de quoi donner
+// envie de rejouer pour améliorer son score, un par jeu, jamais mélangés entre eux. Chacune
+// intègre maintenant un bonus/malus de temps autour d'un "par" (temps de référence, ni
+// bonus ni pénalité) — voir CLAUDE.md "Score et leaderboard arcade" pour le détail de
+// pourquoi ce poids et pas un autre. Adapté du système existant plutôt que remplacé (demande
+// explicite) : la structure de base (gemmes/position/victoire) ne change pas, seul le terme
+// de temps s'y ajoute.
+function timeBonus(timeSeconds, parSeconds, weightPerSecond) {
+  return Math.round((parSeconds - timeSeconds) * weightPerSecond);
+}
+
+function computeAdventureScore(gems, won, timeSeconds) {
+  const bonus = won ? timeBonus(timeSeconds, 90, 8) : 0; // par : 90s
+  return { score: Math.max(0, gems * 100 + (won ? 1000 : 0) + bonus), time: won ? timeSeconds : null };
+}
+
+function computeKartingScore(player) {
+  // Déjà fortement pondéré par le temps (1/temps, asymptotique) — laissé tel quel, voir
+  // commentaire ci-dessus : c'était déjà un système "bien conçu" pour le speedrun.
+  if (!player) return 0;
+  const timeSeconds = player.finishTime ?? 999;
+  const positionBonus = player.position ? (4 - player.position) * 300 : 0;
+  return { score: Math.max(0, Math.round(100000 / (timeSeconds + 1)) + positionBonus), time: player.finishTime ?? null };
+}
+
+function computeHeroScore(won, timeSeconds) {
+  // Remplace l'ancien HERO_COMPLETE_SCORE fixe : mission chronométrée par construction
+  // (RING_TIME_LIMIT/RESCUE_TIME_LIMIT dans MissionManager.js), le temps de complétion a
+  // donc toujours du sens ici. Pas de score sur un échec, comme avant.
+  if (!won) return { score: 0, time: null };
+  const bonus = timeBonus(timeSeconds, 150, 10); // par : 150s (2 missions enchaînées)
+  return { score: Math.max(0, 5000 + bonus), time: timeSeconds };
+}
+
+// Si le score obtenu entre dans le top 10 du jeu, propose immédiatement la saisie du
+// pseudo (voir LeaderboardUI.js) — sinon ne fait rien, l'écran de fin reste tel quel.
+function maybeOfferHighScore(gameId, score, timeSeconds) {
+  if (leaderboard.isHighScore(gameId, score)) {
+    audio.highScore();
+    leaderboardUI.promptHighScore(gameId, score, timeSeconds, () => {});
+  }
+}
+
+// --- Lancement du mode Aventure ---
+function startAdventure() {
+  disposeActiveMode();
+  hideAllScreens();
+  startRunTimer();
+
+  activeMode = new AdventureMode({ camera, canvas, input, audio, hud });
+  activeMode.onGameOver = ({ gems, totalGems }) => {
+    hideAllScreens();
+    const { score } = computeAdventureScore(gems, false, getRunElapsedSeconds());
+    document.getElementById('gameover-stats').textContent = `Gemmes récupérées : ${gems} / ${totalGems} — Score : ${score}`;
+    screens.gameover.classList.remove('hidden');
+    maybeOfferHighScore('adventure', score, null);
+  };
+  activeMode.onVictory = ({ gems, totalGems }) => {
+    hideAllScreens();
+    const { score, time } = computeAdventureScore(gems, true, getRunElapsedSeconds());
+    document.getElementById('victory-stats').textContent =
+      `Gemmes récupérées : ${gems} / ${totalGems} — Temps : ${formatTime(time)} — Score : ${score}`;
+    screens.victory.classList.remove('hidden');
+    maybeOfferHighScore('adventure', score, time);
+  };
+
+  appState = App.ADVENTURE;
+  clock = new THREE.Clock();
+}
+
+// --- Lancement du mode Karting ---
+function startKarting() {
+  disposeActiveMode();
+  hideAllScreens();
+  startRunTimer();
+
+  activeMode = new KartingMode({ camera, canvas, input, audio, keyBindings });
+  activeMode.onFinish = (results) => {
+    hideAllScreens();
+    kartingHud.hide();
+    renderRaceResults(results);
+    const { score, time } = computeKartingScore(results.find((r) => r.isPlayer));
+    document.getElementById('race-results-score').textContent =
+      time !== null ? `Temps : ${formatTime(time)} — Score : ${score}` : `Score : ${score}`;
+    screens.raceResults.classList.remove('hidden');
+    maybeOfferHighScore('karting', score, time);
+  };
+
+  kartingHud.show();
+  appState = App.KARTING;
+  clock = new THREE.Clock();
+}
+
+// --- Lancement du mode Super-héros ---
+function startSuperHero() {
+  disposeActiveMode();
+  hideAllScreens();
+  startRunTimer();
+
+  activeMode = new SuperHeroMode({ camera, canvas, input, audio });
+  activeMode.onFailed = () => {
+    hideAllScreens();
+    screens.heroFailed.classList.remove('hidden');
+    // Pas de score sur un échec (mission chronométrée non terminée) — cohérent avec le
+    // choix de n'en attribuer un qu'en cas de succès pour ce mode, voir computeAdventureScore
+    // pour le contre-exemple assumé (l'aventure, elle, note aussi un run perdu).
+  };
+  activeMode.onComplete = () => {
+    hideAllScreens();
+    const { score, time } = computeHeroScore(true, getRunElapsedSeconds());
+    document.getElementById('hero-complete-score').textContent = `Temps : ${formatTime(time)} — Score : ${score}`;
+    screens.heroComplete.classList.remove('hidden');
+    maybeOfferHighScore('superhero', score, time);
+  };
+
+  heroHud.show();
+  appState = App.SUPERHERO;
+  clock = new THREE.Clock();
+}
+
+// --- Lancement du mode FPS ---
+const FPS_DEATH_REASON_LABEL = { combat: 'Éliminé au combat.', fall: 'Chute mortelle.' };
+function startFPS() {
+  disposeActiveMode();
+  hideAllScreens();
+  startRunTimer();
+
+  activeMode = new FPSMode({ camera, canvas, input, audio, hud: fpsHud });
+  activeMode.onGameOver = ({ reason, score }) => {
+    hideAllScreens();
+    document.getElementById('fps-gameover-stats').textContent =
+      `${FPS_DEATH_REASON_LABEL[reason] || 'Le complexe reste hostile.'} Score : ${score}`;
+    screens.fpsGameover.classList.remove('hidden');
+    maybeOfferHighScore('fps', score, null); // pas de "temps" pour une partie non terminée
+  };
+  activeMode.onVictory = ({ score, time }) => {
+    hideAllScreens();
+    document.getElementById('fps-victory-time').textContent = formatTime(time);
+    document.getElementById('fps-victory-score-value').textContent = String(score);
+    screens.fpsVictory.classList.remove('hidden');
+    maybeOfferHighScore('fps', score, time);
+  };
+
+  appState = App.FPS;
+  clock = new THREE.Clock();
+}
+
+function renderRaceResults(results) {
+  const list = document.getElementById('race-results-list');
+  list.innerHTML = '';
+  results.forEach((r) => {
+    const row = document.createElement('div');
+    row.className = 'race-result-row' + (r.isPlayer ? ' is-player' : '');
+    const timeText = r.finishTime !== null && r.finishTime !== undefined ? formatTime(r.finishTime) : 'N/A';
+    row.innerHTML = `<span>${r.position}. ${r.name}</span><span>${timeText}${
+      r.bestLap ? ` — meilleur tour ${formatTime(r.bestLap)}` : ''
+    }</span>`;
+    list.appendChild(row);
+  });
+}
+
+// --- Boutons : menu principal ---
+document.getElementById('btn-mode-adventure').addEventListener('click', startAdventure);
+document.getElementById('btn-mode-karting').addEventListener('click', startKarting);
+document.getElementById('btn-mode-superhero').addEventListener('click', startSuperHero);
+document.getElementById('btn-mode-fps').addEventListener('click', startFPS);
+document.getElementById('btn-leaderboard').addEventListener('click', openLeaderboardSelect);
+
+// --- Boutons : options / contrôles / audio (accessibles depuis le menu ET la pause) ---
+document.getElementById('btn-options').addEventListener('click', () => openOptions(App.MENU));
+document.getElementById('btn-options-back').addEventListener('click', () => closeOptions());
+document.getElementById('btn-open-controls').addEventListener('click', () => {
+  screens.options.classList.add('hidden');
+  controlsMenu.show();
+});
+document.getElementById('btn-controls-back').addEventListener('click', () => {
+  controlsMenu.hide();
+  screens.options.classList.remove('hidden');
+});
+document.getElementById('btn-open-audio').addEventListener('click', () => {
+  screens.options.classList.add('hidden');
+  screens.audio.classList.remove('hidden');
+});
+document.getElementById('btn-audio-back').addEventListener('click', () => {
+  screens.audio.classList.add('hidden');
+  screens.options.classList.remove('hidden');
+});
+
+function openOptions(from) {
+  previousAppState = from;
+  hideAllScreens();
+  screens.options.classList.remove('hidden');
+  appState = App.OPTIONS;
+}
+
+function closeOptions() {
+  screens.options.classList.add('hidden');
+  if (previousAppState === App.PAUSE) {
+    screens.pause.classList.remove('hidden');
+    appState = App.PAUSE;
+  } else {
+    screens.menu.classList.remove('hidden');
+    appState = App.MENU;
+    refreshTitleHint();
+  }
+}
+
+// --- Leaderboard arcade : MENU -> sélection du jeu -> top 10 -> ← RETOUR (même patron de
+// navigation que OPTIONS -> CONTRÔLES, voir CLAUDE.md section Leaderboard). Les boutons
+// LEADERBOARD des écrans de fin de partie sautent directement la sélection (le jeu est déjà
+// connu) et reviennent au menu depuis la liste plutôt qu'à l'écran de fin déjà quitté.
+let leaderboardListFromSelect = true;
+
+function goToMenuScreen() {
+  hideAllScreens();
+  screens.menu.classList.remove('hidden');
+  appState = App.MENU;
+  refreshTitleHint();
+}
+
+function openLeaderboardSelect() {
+  hideAllScreens();
+  screens.leaderboardSelect.classList.remove('hidden');
+  appState = App.LEADERBOARD_SELECT;
+}
+
+function openLeaderboardList(gameId, fromSelect) {
+  leaderboardUI.renderList(gameId);
+  hideAllScreens();
+  screens.leaderboardList.classList.remove('hidden');
+  appState = App.LEADERBOARD_LIST;
+  leaderboardListFromSelect = fromSelect;
+}
+
+document.getElementById('btn-leaderboard-select-back').addEventListener('click', goToMenuScreen);
+for (const gameId of GAME_IDS) {
+  document.getElementById(`btn-leaderboard-${gameId}`).addEventListener('click', () => openLeaderboardList(gameId, true));
+}
+document.getElementById('btn-leaderboard-list-back').addEventListener('click', () => {
+  if (leaderboardListFromSelect) openLeaderboardSelect();
+  else goToMenuScreen();
+});
+
+document.getElementById('btn-gameover-leaderboard').addEventListener('click', () => openLeaderboardList('adventure', false));
+document.getElementById('btn-victory-leaderboard').addEventListener('click', () => openLeaderboardList('adventure', false));
+document.getElementById('btn-race-leaderboard').addEventListener('click', () => openLeaderboardList('karting', false));
+document.getElementById('btn-hero-failed-leaderboard').addEventListener('click', () => openLeaderboardList('superhero', false));
+document.getElementById('btn-hero-complete-leaderboard').addEventListener('click', () => openLeaderboardList('superhero', false));
+document.getElementById('btn-fps-gameover-leaderboard').addEventListener('click', () => openLeaderboardList('fps', false));
+document.getElementById('btn-fps-victory-leaderboard').addEventListener('click', () => openLeaderboardList('fps', false));
+
+// --- Boutons : fin de partie (aventure) ---
+document.getElementById('btn-retry').addEventListener('click', startAdventure);
+document.getElementById('btn-gameover-menu').addEventListener('click', goToMenu);
+document.getElementById('btn-menu').addEventListener('click', goToMenu);
+
+// --- Boutons : résultats de course (karting) ---
+document.getElementById('btn-race-retry').addEventListener('click', startKarting);
+document.getElementById('btn-race-menu').addEventListener('click', goToMenu);
+
+// --- Boutons : fin de mission (super-héros) ---
+document.getElementById('btn-hero-retry').addEventListener('click', startSuperHero);
+document.getElementById('btn-hero-menu').addEventListener('click', goToMenu);
+document.getElementById('btn-hero-replay').addEventListener('click', startSuperHero);
+document.getElementById('btn-hero-complete-menu').addEventListener('click', goToMenu);
+
+// --- Boutons : fin de partie (FPS) ---
+document.getElementById('btn-fps-retry').addEventListener('click', startFPS);
+document.getElementById('btn-fps-gameover-menu').addEventListener('click', goToMenu);
+document.getElementById('btn-fps-replay').addEventListener('click', startFPS);
+document.getElementById('btn-fps-victory-menu').addEventListener('click', goToMenu);
+
+// Relance le mode indiqué (App.ADVENTURE/KARTING/SUPERHERO) — partagée par le bouton
+// RECOMMENCER de la pause et par la touche R (pause ET maintien en jeu), pour ne pas
+// dupliquer ce dispatch à plusieurs endroits (voir CLAUDE.md, règle input centralisé).
+function restartCurrentMode(state) {
+  if (state === App.KARTING) startKarting();
+  else if (state === App.SUPERHERO) startSuperHero();
+  else if (state === App.FPS) startFPS();
+  else startAdventure();
+}
+
+// --- Pause (Echap) ---
+document.getElementById('btn-pause-resume').addEventListener('click', resumeFromPause);
+document.getElementById('btn-pause-restart').addEventListener('click', () => restartCurrentMode(pausedAppState));
+document.getElementById('btn-pause-options').addEventListener('click', () => openOptions(App.PAUSE));
+document.getElementById('btn-pause-menu').addEventListener('click', goToMenu);
+
+let pausedAppState = App.ADVENTURE;
+
+function togglePause() {
+  if (appState === App.ADVENTURE || appState === App.KARTING || appState === App.SUPERHERO || appState === App.FPS) {
+    pausedMode = activeMode;
+    activeMode = null; // évite toute double-référence (voir disposeActiveMode)
+    pausedAppState = appState;
+    hideAllScreens();
+    screens.pause.classList.remove('hidden');
+    appState = App.PAUSE;
+    // Pause réelle : plus aucun update() n'est appelé (voir animate()) et la musique
+    // se fige elle aussi (les notes déjà programmées restent en attente, pas de coupure
+    // au son ni de dérive au chronomètre de course).
+    audio.pauseMusic();
+    pauseStartedAt = performance.now();
+  } else if (appState === App.PAUSE) {
+    resumeFromPause();
+  }
+}
+
+function resumeFromPause() {
+  runPausedAccumMs += performance.now() - pauseStartedAt;
+  screens.pause.classList.add('hidden');
+  appState = pausedAppState;
+  activeMode = pausedMode;
+  pausedMode = null;
+  if (appState === App.KARTING) kartingHud.show();
+  else if (appState === App.SUPERHERO) heroHud.show();
+  else if (appState === App.FPS) {
+    fpsHud.show();
+    // Le pointer lock est relâché automatiquement par le navigateur pendant que le menu
+    // pause est affiché (voir FirstPersonCamera.js) : on le redemande ici, dans le même
+    // geste utilisateur que le clic sur CONTINUER, pour reprendre le jeu sans clic
+    // supplémentaire sur le canvas.
+    activeMode.player.fpCamera.requestLock();
+  } else hud.show();
+  audio.resumeMusic();
+}
+
+function resetRestartHold() {
+  restartHoldTime = 0;
+  restartArmed = true;
+  restartHoldIndicator.classList.add('hidden');
+}
+
+// Appelée chaque frame tant qu'une partie est active et non en pause (voir animate()).
+// Ne dépend d'aucune touche codée en dur : lit uniquement l'action "restart" (voir
+// KeyBindings.js), comme le reste du gameplay.
+function updateRestartHold(dt) {
+  if (!input.isDown('restart')) {
+    resetRestartHold();
+    return;
+  }
+  if (!restartArmed) return; // touche encore maintenue depuis le dernier déclenchement
+  restartHoldTime += dt;
+  restartHoldIndicator.classList.remove('hidden');
+  restartHoldBar.style.transform = `scaleX(${Math.min(1, restartHoldTime / RESTART_HOLD_DURATION)})`;
+  if (restartHoldTime >= RESTART_HOLD_DURATION) {
+    // Ordre important : resetRestartHold() remettrait restartArmed à true, ce qui
+    // annulerait la garde anti-répétition ci-dessous si on l'appelait après elle.
+    restartHoldTime = 0;
+    restartHoldIndicator.classList.add('hidden');
+    restartArmed = false;
+    restartCurrentMode(appState);
+  }
+}
+
+window.addEventListener('keydown', (e) => {
+  // La saisie du pseudo (NEW HIGH SCORE) capture le clavier caractère par caractère, y
+  // compris Échap pour annuler (voir LeaderboardUI.js) — ne pas laisser ce Échap ouvrir la
+  // pause par-dessus. Ce listener étant enregistré avant celui de l'overlay (créé
+  // dynamiquement bien plus tard), l'ordre de déclenchement des deux ne peut pas être
+  // utilisé pour se protéger l'un l'autre : on vérifie explicitement le drapeau.
+  if (leaderboardUI.isActive) return;
+  if (e.code === 'Escape') {
+    if (appState === App.CONTROLS) {
+      // laissé à ControlsMenu (annulation de capture) — géré via InputManager
+      return;
+    }
+    if (
+      appState === App.ADVENTURE ||
+      appState === App.KARTING ||
+      appState === App.SUPERHERO ||
+      appState === App.FPS ||
+      appState === App.PAUSE
+    ) {
+      togglePause();
+    }
+  }
+});
+
+// --- Boucle de rendu ---
+function animate() {
+  requestAnimationFrame(animate);
+  const dt = Math.min(clock.getDelta(), 0.05);
+
+  // Touche R : maintien pendant le jeu, déclenchement immédiat (une pression) depuis la
+  // pause — voir CLAUDE.md, "Recommencer (R)".
+  if (appState === App.PAUSE) {
+    if (input.consume('restart')) restartCurrentMode(pausedAppState);
+  } else if (appState === App.ADVENTURE || appState === App.KARTING || appState === App.SUPERHERO || appState === App.FPS) {
+    updateRestartHold(dt);
+  } else {
+    resetRestartHold();
+  }
+
+  if (appState === App.ADVENTURE && activeMode) {
+    activeMode.update(dt, clock.getElapsedTime());
+    renderer.render(activeMode.scene, camera);
+  } else if (appState === App.KARTING && activeMode) {
+    activeMode.update(dt);
+    kartingHud.update(activeMode.getHudState());
+    renderer.render(activeMode.scene, camera);
+  } else if (appState === App.SUPERHERO && activeMode) {
+    activeMode.update(dt);
+    heroHud.update(activeMode.getHudState());
+    renderer.render(activeMode.scene, camera);
+  } else if (appState === App.FPS && activeMode) {
+    activeMode.update(dt);
+    fpsHud.update(activeMode.getHudState());
+    renderer.render(activeMode.scene, camera);
+  } else if (pausedMode) {
+    // écran figé par-dessus le jeu (pause, options ouvertes depuis la pause...) :
+    // on continue de rendre la dernière scène active sans mettre à jour la logique.
+    renderer.render(pausedMode.scene, camera);
+  }
+
+  inputDebug.update();
+}
+
+animate();

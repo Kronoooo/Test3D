@@ -1,0 +1,246 @@
+# Décisions d'architecture — Retro Adventure
+
+Décisions structurantes qui méritent d'être conservées (pas un journal de toutes les
+modifications — voir `CLAUDE.md` pour l'état actuel des fichiers).
+
+## Caméra troisième personne : geler le suivi de yaw pendant le déplacement (anti-résonance)
+
+**Décision** : `ThirdPersonCamera.update(..., { freezeYaw, initialYaw })` a été renforcée en deux
+points : (1) la caméra n'est alignée sur la cible qu'une fois `initialYaw` fourni — les modes
+créent désormais leur personnage/kart/héros **avant** leur caméra, pour pouvoir le lui passer ;
+(2) le suivi automatique du yaw (caméra qui reste derrière le joueur) est gelé tant que le
+joueur a un déplacement actif (`freezeYaw: player.hasMoveInput` côté `AdventureMode`).
+
+**Pourquoi** : dans un schéma "le joueur tourne pour suivre une direction relative à la caméra" +
+"la caméra suit le yaw du joueur", les deux valeurs se poursuivent mutuellement d'une frame à
+l'autre. Pour une entrée proche de 180° (reculer), ce couplage n'a **pas de point fixe stable** :
+vérifié par simulation headless, le personnage entrait en rotation perpétuelle (~200°/s, jamais
+amorti) au lieu de simplement reculer — perçu par le joueur comme des contrôles cassés ou inversés,
+bien après la correction d'un premier bug plus simple (le `+ PI` manquant). Geler le yaw de la
+caméra tant qu'une touche de déplacement est maintenue rend la cible du joueur constante pour
+toute la durée de l'appui (donc convergente), et la caméra ne recommence à suivre que lorsque le
+joueur est immobile — il n'y a alors plus rien à chasser en boucle. Alternative écartée : ralentir
+la vitesse de suivi de la caméra (`turnLerp`) — testé, ça change le taux de rotation du cycle
+perpétuel mais ne l'élimine pas, la résonance est structurelle, pas une question de réglage.
+Ce correctif est générique (dans `ThirdPersonCamera.js`, pas dupliqué par mode) : tout mode
+utilisant le patron "tourne pour suivre l'input relatif à la caméra" (comme `Player.js`) en
+bénéficie automatiquement à condition de passer `freezeYaw` en fonction de son propre état
+d'input actif. Le mode karting et le mode super-héros n'ont pas ce problème : leur véhicule/héros
+est piloté par un yaw direct (comme un véhicule), qui ne dépend jamais du yaw de la caméra — voir
+la décision suivante.
+
+**Méthode de diagnostic** : ce type de bug (boucle de rétroaction dynamique) ne se voit quasiment
+pas à la simple lecture du code — il a été trouvé et vérifié par un script Node qui importe
+directement les classes du jeu (aucune dépendance WebGL réelle dans `Player`/`ThirdPersonCamera`/
+`Kart`/etc., seul `window` doit être stubbé) et simule plusieurs secondes/minutes de jeu avec des
+entrées synthétiques. Voir `CLAUDE.md`, "Pièges connus", pour le détail et le motif à privilégier
+pour toute future investigation de bug de mouvement/IA.
+
+## Véhicules/héros pilotés en yaw direct, pas en "tourne pour suivre la caméra"
+
+**Décision** : `Kart.js` (karting) et `Hero.js` (super-héros) font tourner leur yaw
+**directement** depuis l'input de braquage (`this.yaw += steerInput * turnRate * dt`), sans jamais
+lire le yaw de la caméra. Seule la caméra suit leur yaw (relation à sens unique).
+
+**Pourquoi** : c'est à la fois plus proche du ressenti attendu pour un véhicule/vol arcade (comme
+un kart ou un avion, qui a un cap propre indépendant du regard de la caméra) et ça évite par
+construction toute la classe de bugs de résonance caméra/joueur documentée ci-dessus, sans avoir
+besoin du correctif `freezeYaw` : la dépendance caméra→véhicule n'existe simplement pas dans
+l'autre sens. `Player.js` (aventure) garde le patron "tourne pour suivre l'input relatif à la
+caméra" (plus adapté à un personnage à pied, qui doit pouvoir se déplacer dans n'importe quelle
+direction relative à l'écran) et porte donc le correctif `freezeYaw`.
+
+## Convention de cap : `forward(yaw) = (sin(yaw), 0, cos(yaw))`, et pourquoi "droite" = yaw **moins** 90°
+
+**Décision/constat** : tout le code qui tourne un personnage/véhicule (`Player.js`, `Kart.js`,
+`Hero.js`, `ThirdPersonCamera.js`) dérive sa direction avant d'un même angle `yaw` via
+`forward(yaw) = (sin(yaw), 0, cos(yaw))`. Dans cette convention précise, calculée avec la vraie
+matrice d'une caméra Three.js après `lookAt()` (`new THREE.Vector3(1,0,0)
+.transformDirection(camera.matrixWorld)`), **tourner vers la droite de l'écran correspond à
+`forward(yaw - PI/2)`, pas `forward(yaw + PI/2)`** — autrement dit, à une **diminution** du yaw,
+pas une augmentation. Ce n'est pas arbitraire : c'est la conséquence directe du sens
+(main droite/gauche) de cette paramétrisation combinée à la convention de caméra "standard"
+Three.js (`lookAt`, base -Z/+Y), et ça ne se voit qu'en calculant réellement cette matrice — pas
+en raisonnant sur les angles entre eux.
+
+**Pourquoi ce piège est facile à réintroduire** : toute conversion "entrée gauche/droite -> delta
+de cap" qui suppose naïvement `droite = +delta` produit un résultat **cohérent en interne**
+(gauche et droite restent bien à 90° l'un de l'autre, de part et d'autre d'avancer) mais **inversé
+par rapport à l'écran réel** — un miroir global indétectable par un test qui ne vérifie que la
+cohérence relative des angles. C'est exactement le bug "Q/D inversés" trouvé après le bug Z/S
+(résonance caméra/joueur, décision plus haut) : trois endroits indépendants (`Player.js` via
+`Math.atan2(mx, my)`, `KartingMode.js` et `SuperHeroMode.js` via `steerInput = moveRight -
+moveLeft`) avaient fait la même hypothèse erronée, de façon mutuellement cohérente, ce qui a fait
+passer les vérifications d'angles relatifs sans problème.
+
+**Correctif** : chaque conversion action -> angle a été corrigée à sa source (signe inversé sur
+`mx` dans `Player.js`, ordre inversé de la soustraction dans `KartingMode.js`/`SuperHeroMode.js`),
+plutôt que de toucher `Kart.js`/`Hero.js` eux-mêmes — leurs effets visuels dérivés du même signe
+(lean de drift, glissement latéral, roulis) restent ainsi automatiquement cohérents avec le
+nouveau sens de virage, puisqu'ils dépendent de la même valeur corrigée en amont.
+
+**Règle pour toute nouvelle mécanique de virage (y compris un 4e mode)** : ne jamais valider un
+comportement gauche/droite avec uniquement des vérifications d'angles relatifs. Toujours vérifier
+la direction ABSOLUE contre une vraie matrice de caméra Three.js (voir la partie E de
+`scripts/verify-input.mjs`, ajoutée suite à cet incident) avant de considérer un correctif de
+direction terminé.
+
+## Architecture multi-mode : classes autonomes + orchestrateur, pas de moteur d'ECS générique
+
+**Décision** : chaque mode de jeu (`AdventureMode`, `KartingMode`) est une classe autonome avec sa
+propre `THREE.Scene`, exposant `update(dt)`/`scene`/`dispose()`. `main.js` ne connaît que cette
+interface commune et gère la navigation (menu, pause, transitions) sans rien savoir du contenu
+interne d'un mode. Le renderer, la caméra Three.js physique, l'input, l'audio sont créés une
+seule fois et partagés ; chaque mode instancie sa propre `ThirdPersonCamera` (générique,
+paramétrable) pour piloter cette caméra partagée avec ses propres réglages.
+
+**Pourquoi** : le projet devait passer d'un à deux jeux sans réécrire ce qui fonctionnait déjà
+(consigne explicite). Une interface commune minimale (duck-typing) permet d'ajouter un troisième
+mode plus tard sans toucher aux deux premiers, sans le coût d'un vrai framework ECS générique
+(entités/composants/systèmes abstraits) qui serait disproportionné pour deux modes de cette
+taille. Un mode est recréé entièrement à chaque lancement/relance plutôt que réinitialisé en
+place — plus simple, cohérent avec le choix déjà fait pour le niveau aventure (voir plus bas), au
+prix d'un `dispose()` explicite à appeler pour éviter les fuites de listeners (`ThirdPersonCamera`
+attache des listeners `window`).
+
+## Nettoyage GPU à la destruction d'un mode : `disposeObject3D()` générique, pas par mode
+
+**Décision** : `SceneSetup.js` (déjà le point de création partagé du renderer/des scènes) expose
+aussi `disposeObject3D(root)`, qui traverse un `Object3D`/`Scene` et appelle
+`geometry.dispose()`/`material.dispose()` (+ le `dispose()` propre d'un `InstancedMesh`, + la
+shadow map d'une lumière si allouée) sur tout ce qu'il trouve. Les trois `dispose()` de mode
+(`AdventureMode`, `KartingMode`, `SuperHeroMode`) l'appellent sur `this.scene` en tout dernier
+lieu.
+
+**Pourquoi** : chaque mode reconstruit sa scène entièrement à chaque lancement/relance (voir la
+décision précédente) — jusqu'ici, les `dispose()` de mode retiraient bien quelques entités
+ponctuelles de la scène (`scene.remove(mesh)`, via `ParticleSystem`/`PowerUpSystem`) mais ne
+libéraient jamais les géométries/matériaux du niveau/circuit/ville eux-mêmes. `scene.remove()`
+détache l'objet du graphe (le JS derrière devient éligible au garbage collector) mais **ne libère
+pas les ressources GPU** que `WebGLRenderer` a allouées pour lui (VBO/IBO, programme de shader
+compilé) — celles-ci ne sont libérées que par un appel explicite à `.dispose()`. Sans ce
+correctif, chaque RECOMMENCER ou aller-retour menu↔mode accumulait indéfiniment des ressources GPU
+jamais libérées : un niveau/circuit/ville complet compte plusieurs dizaines à plusieurs centaines
+de géométries/matériaux uniques (confirmé en instrumentant `THREE.BufferGeometry.prototype.dispose`/
+`THREE.Material.prototype.dispose` : près de 500 dispose() réels par mode et par cycle
+construction/destruction). Un utilitaire générique dans `SceneSetup.js` (plutôt qu'un nettoyage
+dupliqué dans chaque mode) suit le même principe que `ThirdPersonCamera.dispose()` : le
+correctif vit une seule fois dans le "core" et bénéficie automatiquement à tout futur mode.
+
+**Piège à ne pas réintroduire** : un sous-système qui retire déjà ses propres meshes de la scène
+dans son propre `dispose()` (`ParticleSystem`, `PowerUpSystem`, `MissionManager`) doit **aussi**
+disposer leurs géométries/matériaux à ce moment précis — une fois un mesh détaché de la scène (par
+`scene.remove()`), le passage `disposeObject3D(this.scene)` du mode (qui traverse la scène
+*après*) ne le trouvera plus. Vérifié par un test headless qui instancie réellement les trois
+modes (scène complète), tourne quelques frames, `dispose()`, puis répète un 2e cycle
+construction/destruction sans exception — réutiliser un matériau/une géométrie partagé (ex.
+l'objet `MATS` de `Level.js`) après qu'il ait été disposé par le mode précédent est sûr : Three.js
+recompile simplement au prochain rendu.
+
+## Système de course karting : progression par échantillonnage de courbe, pas de graphe de nœuds
+
+**Décision** : le circuit est une seule courbe fermée (`THREE.CatmullRomCurve3`), échantillonnée
+en ~160 points uniformément espacés par longueur d'arc. La progression d'un kart (distance
+parcourue, écart latéral hors-piste) se calcule par recherche du point échantillonné le plus
+proche. L'IA vise simplement "le point à N mètres devant" sur cette même liste de points
+(lookahead), sans graphe de navigation ni pathfinding.
+
+**Pourquoi** : un circuit de karting est topologiquement un anneau simple (une seule voie, pas
+d'embranchements) — un graphe de nœuds/pathfinding résoudrait un problème qui ne se pose pas ici.
+L'échantillonnage uniforme donne à la fois la géométrie de la piste (ruban triangulé), la
+progression pour le classement, la détection hors-piste et la cible de l'IA à partir d'une seule
+structure de données, ce qui limite la duplication.
+
+**Anti-triche checkpoints** : un tour n'est compté que si tous les checkpoints ont été validés
+dans l'ordre avant de repasser sur la ligne d'arrivée (`RaceManager`). Alternative écartée : ne
+compter que la distance totale parcourue (sans checkpoints) — plus simple, mais permet de
+tricher en faisant un aller-retour rapide près de la ligne sans faire le tour complet.
+
+## Système de collision : AABB maison, pas de moteur physique tiers
+
+**Décision** : implémenter un système de collision minimal dans `src/game/Collision.js` (boîtes
+alignées aux axes pour le sol/murs, cercles 2D pour les interactions entités/collectibles) plutôt
+que d'intégrer un moteur physique (cannon-es, rapier, ammo.js...).
+
+**Pourquoi** : le niveau est entièrement composé de plateformes plates horizontales. Un moteur
+physique complet apporterait de la précision (rotations, pentes, empilement d'objets dynamiques)
+dont ce prototype n'a pas besoin, au prix d'une dépendance lourde, d'une courbe d'apprentissage,
+et d'un risque de comportements imprévisibles difficiles à débugger pour un jeu de plateforme
+simple. Le sol est résolu par recherche du sommet de plateforme le plus haut sous le joueur
+(`findGroundY`), les murs par un test de boîte optionnel (`isWallBlocked`), les interactions
+(ennemis, collectibles, checkpoints, attaque) par simple test de cercles sur le plan XZ.
+
+**Limite acceptée** : pas de pentes, pas de plateformes qui tournent, pas de push physique entre
+objets. Si le jeu évolue vers ces besoins, ce sera le signal pour réévaluer cette décision.
+
+## Niveau codé en dur dans un seul fichier
+
+**Décision** : `Level.js` construit tout le niveau par appels de fonction séquentiels
+(`addPlatform`, `makeGem`, ...), sans format de données externe (JSON, éditeur de niveau).
+
+**Pourquoi** : un seul niveau, objectif de prototype jouable rapidement. Un format de données +
+un chargeur ajouterait une couche d'indirection sans bénéfice tant qu'il n'y a qu'un niveau à
+maintenir.
+
+**Évolution prévue si plusieurs niveaux sont demandés** : extraire les paramètres de
+`buildLevel` (liste de plateformes, spawns, etc.) dans un objet de données passé en paramètre,
+et garder les fonctions `addPlatform`/`makeGem` comme "moteur" d'interprétation de ces données.
+Ne pas dupliquer `Level.js` par niveau.
+
+## Caméra troisième personne : suivi automatique + orbite manuelle optionnelle
+
+**Décision** : la caméra revient automatiquement derrière le joueur (lerp d'angle vers
+`playerYaw + PI`) tant que l'utilisateur ne fait pas glisser la souris (clic droit/molette
+maintenu), et évite le clipping du décor par un raycast simple depuis le point visé vers la
+caméra désirée.
+
+**Pourquoi** : un platformer 3D doit rester jouable au clavier seul (contrainte du cahier des
+charges), donc la caméra ne peut pas dépendre d'un contrôle souris permanent façon FPS. Le
+raycast anti-clipping évite la caméra "à travers les murs" sans implémenter de système de
+collision caméra plus complexe (sphere-casting, multi-échantillonnage).
+
+## Contrôles : abstraction par actions + `code` physique, pas `key`
+
+**Décision** : `InputManager` n'expose que des actions logiques (`isDown('jump')`,
+`consume('attack')`...), jamais une touche clavier brute. Le mapping touche → action vit dans
+`KeyBindingsStore` (`KeyBindings.js`), basé sur `KeyboardEvent.code` (position physique),
+rebindable en jeu et persisté en `localStorage`.
+
+**Pourquoi** : le cahier des charges impose un support correct AZERTY/QWERTY sans forcer le
+joueur à modifier le code. `event.code` représente la touche physique indépendamment du layout du
+système d'exploitation, ce qui permet de définir des presets AZERTY/QWERTY qui utilisent en
+réalité les mêmes codes physiques pour le déplacement et l'attaque (seul le libellé affiché
+change) — les contrôles sont donc corrects dès le premier lancement, avec ou sans détection de
+layout fiable. Séparer le gameplay (`Player.js`, `Enemies.js`) du mapping de touches permet aussi
+le rebinding et le support manette sans toucher à la logique de jeu.
+
+**Détection automatique** : tentée via la Keyboard API (`navigator.keyboard.getLayoutMap`),
+disponible seulement sur certains navigateurs/contextes. Volontairement non agressive : si
+indisponible, on ne devine pas le layout, on reste sur le preset QWERTY par défaut et on laisse
+le joueur choisir dans OPTIONS → CONTRÔLES.
+
+## `src/game/` + `src/modes/` plutôt qu'un renommage en `src/core/` + `src/games/`
+
+**Décision** : à l'ajout du troisième mode, l'organisation existante (`src/game/` pour les
+briques partagées, `src/modes/<nom>/` pour chaque jeu) a été conservée telle quelle plutôt que
+renommée en `src/core/`/`src/games/`.
+
+**Pourquoi** : c'est déjà exactement la même séparation de responsabilités (partagé vs spécifique
+à un jeu), sous un nom différent mais tout aussi clair. Renommer aurait cassé tous les imports du
+projet pour un bénéfice purement nominal, à l'encontre de la consigne "adapter l'architecture
+existante plutôt que tout réécrire inutilement". Si une confusion réelle apparaît un jour (par
+exemple si `src/game/` accumule du code qui n'est plus vraiment "partagé"), reconsidérer alors.
+
+## Assets 100% procéduraux
+
+**Décision** : aucun asset binaire externe (modèle 3D, texture, fichier audio), dans aucun des
+deux modes. Personnages, kart, décors sont des primitives Three.js assemblées en code (réutilisées
+via `InstancedMesh` pour les éléments répétés du circuit) ; les sons sont générés en WebAudio.
+Reconfirmé à l'ajout du mode karting : le kart et le décor du circuit (arbres, palmiers, rochers,
+barrières) suivent le même principe plutôt que d'importer des modèles Creative Commons.
+
+**Pourquoi** : élimine tout risque de droits d'auteur sur des assets tiers (y compris vis-à-vis de
+jeux commerciaux dont le projet s'inspire librement dans son gameplay), garde le dépôt léger, et
+correspond directement à l'esthétique low-poly PS1 demandée. Voir la section "Règles concernant
+les assets" de `CLAUDE.md` et la section "Assets" du README pour la procédure à suivre si un vrai
+asset externe devient nécessaire un jour.

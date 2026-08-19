@@ -1,0 +1,770 @@
+# CLAUDE.md
+
+Contexte permanent pour Claude Code sur ce projet. À lire avant toute modification importante.
+
+## Contexte et objectif
+
+**Retro Adventure** contient quatre jeux 3D en un, avec une direction artistique low-poly inspirée
+des jeux PS1/N64 (formes simples, flat shading, brouillard, ombres simples, pas de textures haute
+résolution — sauf l'exception documentée du mode FPS, voir "Vue et tir (FPS)" plus bas) :
+
+- **Mode Aventure** : platformer 3e personne (plateformes, précipices, ennemis, collectibles).
+- **Mode Karting** : course arcade sur un circuit avec IA, tours, checkpoints et power-ups.
+- **Mode Super-héros** : vol 3D arcade au-dessus d'une petite ville, inspiré des jeux de
+  super-héros volants N64 (Superman 64 en référence de gameplay, pas de copie — voir ASSETS.md),
+  avec un parcours d'anneaux puis une mission de secours.
+- **Mode FPS** : tir à la première personne old-school inspiré de Quake/Doom/Quake II (ambiance et
+  gameplay, pas de copie — voir ASSETS.md), un niveau en couloirs/salles à parcourir jusqu'à la
+  sortie (clés/portes, secret, ascenseur, 3 armes, 3 types d'ennemis).
+
+Le jeu s'exécute entièrement dans le navigateur, sans backend. Priorité du projet : **rester
+jouable et simple**, pas construire un moteur de jeu générique.
+
+## Technologies
+
+- Three.js (r160) pour le rendu 3D
+- Vite pour le dev server / build
+- JavaScript ES modules, pas de TypeScript, pas de framework UI (les HUD/menus sont du DOM/CSS brut)
+- WebAudio natif pour les sons (générés procéduralement, aucun fichier audio externe)
+
+## Commandes
+
+```bash
+npm install
+npm run dev       # serveur de développement (http://localhost:5173)
+npm run build     # build de production dans dist/
+npm run preview   # sert le build de production
+```
+
+## Architecture multi-mode
+
+`main.js` est un **orchestrateur** : il possède le renderer/caméra/input/audio/HUD partagés et
+une petite machine à états d'application
+(`App.MENU/ADVENTURE/KARTING/SUPERHERO/FPS/OPTIONS/CONTROLS/AUDIO/PAUSE`). Chaque mode de jeu
+(`AdventureMode`, `KartingMode`, `SuperHeroMode`, `FPSMode`) est une classe autonome avec sa
+**propre** `THREE.Scene`, mais partage la même caméra Three.js physique, le même
+`InputManager`/`KeyBindingsStore`, le même `AudioManager`. Les trois premiers ont chacun leur
+**propre** instance de `ThirdPersonCamera` ; `FPSMode` n'en a pas (vue à la première personne
+directe via `FirstPersonCamera.js`, voir section "Vue et tir (FPS)" plus bas). Interface commune
+(duck-typing, pas de classe abstraite formelle vu la taille du projet) :
+
+```js
+new Mode({ camera, canvas, input, audio, ... }) // construit sa scène + son état, prêt à jouer
+mode.update(dt[, elapsed])                       // logique d'un frame
+mode.scene                                        // rendu via renderer.render(mode.scene, camera)
+mode.dispose()                                    // libère les listeners (ThirdPersonCamera.dispose())
+```
+
+`main.js` recrée une instance fraîche à chaque lancement/relance d'un mode plutôt que de réutiliser
+l'ancienne (plus simple, pas de risque d'état résiduel — voir `docs/architecture.md`). La pause
+(Échap) met de côté l'instance active (`pausedMode`) sans la détruire, pour pouvoir reprendre
+exactement où on en était.
+
+Ajouter un mode supplémentaire : créer `src/modes/<nom>/<Nom>Mode.js` avec cette même interface, un
+bouton dans `#screen-menu`, et une fonction `start<Nom>()` dans `main.js` qui suit le patron de
+`startAdventure()`/`startKarting()`/`startSuperHero()`/`startFPS()`. **Le mode ne joue vraiment
+qu'une fois `start<Nom>()` intégralement câblé dans `main.js`** : bouton menu, branche dans
+`hideAllScreens()` (HUD du mode), écrans de fin (`onGameOver`/`onVictory` ou équivalent),
+`restartCurrentMode()`, la condition de pause (`togglePause()`/`resumeFromPause()`/l'écouteur
+Échap) et la branche `update()`/rendu dans `animate()` — la classe du mode elle-même
+(scène/joueur/HUD state) peut être terminée bien avant cette dernière étape, sans que ça se
+remarque avant de vraiment essayer de lancer le mode (`FPSMode` a existé un moment dans ce
+projet sans être relié à aucun de ces points, voir "Pièges connus").
+
+> **Note d'organisation** : `src/game/` joue le rôle d'un dossier "core" (briques partagées :
+> rendu, contrôles, caméra, collisions, particules, décor) et `src/modes/` celui d'un dossier
+> "games" (un sous-dossier par jeu). C'est délibérément la même séparation que
+> `core/`+`games/` suggérée dans les demandes de refonte du projet, sous des noms déjà en place
+> dans le code existant — renommer `src/game/` en `src/core/` n'apporterait rien de plus et
+> casserait tous les imports pour un gain purement cosmétique ; voir `docs/architecture.md`.
+
+```
+index.html                menu principal, écrans (options/contrôles/audio/pause/résultats), HUD des 4 modes, canvas
+src/style.css              style de tous les écrans/HUD (pas de framework CSS)
+src/main.js                 orchestrateur : machine à états d'app, navigation entre modes, game loop
+src/game/                     --- briques partagées par tous les modes ("core") ---
+  SceneSetup.js                createRenderer() (renderer+caméra, une fois) + createSceneWithFog() (par mode)
+  KeyBindings.js                presets AZERTY/QWERTY, rebinding, persistance localStorage
+  InputManager.js               abstraction par actions (isDown/consume) : clavier (code), souris, Gamepad API
+  ThirdPersonCamera.js          caméra 3e personne générique (position/yaw cible + options), réutilisée par les
+                                 3 modes à caméra 3e personne (pas le FPS, voir FirstPersonCamera.js)
+  FirstPersonCamera.js          caméra 1re personne du mode FPS (pointer lock, yaw/pitch direct, head bob)
+  Collision.js                  AABB "maison" (sol/murs) + cercles 2D (utilisé par l'aventure ET le FPS)
+  Particles.js                  petit système de particules (bursts) réutilisable
+  Vegetation.js                  props de décor réutilisables (herbe, fleurs, champignons, panneaux, tonneaux, cascade, pneus)
+  Leaderboard.js                 LeaderboardStore : top 10 par jeu, persistance localStorage (voir section Leaderboard)
+  Player.js, Enemies.js, Level.js, GameState.js   --- spécifiques au gameplay du mode aventure ---
+src/modes/                    --- un dossier par jeu ("games") ---
+  adventure/AdventureMode.js    encapsule le mode aventure (scène, boucle, transitions)
+  karting/                      --- mode karting ---
+    KartingMode.js                 orchestration du mode (scène, karts, IA, power-ups, caméra, HUD state)
+    Circuit.js                     génération du circuit (piste, barrières, décor, checkpoints, pads)
+    Kart.js                        physique arcade du kart (accél/frein/drift/hors-piste) + mesh low-poly
+    AIController.js                IA à base de waypoints (un point "lookahead" sur le circuit)
+    RaceManager.js                 tours, checkpoints ordonnés (anti-triche), chrono, classement
+    PowerUps.js                    pads, ramassage, effets (boost/bouclier/missile/piège)
+  superhero/                     --- mode super-héros ---
+    SuperHeroMode.js                orchestration du mode (scène, caméra dynamique, effets de vitesse, HUD state)
+    City.js                         génération de la ville (immeubles, rues, lampadaires, voitures, parc, ciel)
+    Hero.js                         physique de vol arcade + mesh low-poly du héros
+    MissionManager.js               mission 1 (anneaux) puis mission 2 (secours), chrono, état
+  fps/                            --- mode FPS ---
+    FPSMode.js                      orchestration du mode (scène, tir, dégâts, portes/clés/secret, HUD state)
+    FPSLevel.js                     niveau codé en dur (solids/occluders/portes/pickups/ascenseur/hazards)
+    FPSPlayer.js                    déplacement + vie/armure + chute, pilote FirstPersonCamera
+    Weapons.js                      3 armes (modèles vue-caméra, hitscan + projectile), animation/recul/flash
+    Enemies.js                      3 types d'ennemis, FSM idle/chase/attack/hurt/death
+    Boss.js                         boss de fin (FPSBoss), FSM simple + phases dérivées de la vie restante
+src/ui/HUD.js, KartingHUD.js, SuperHeroHUD.js, FPSHUD.js, ControlsMenu.js, AudioMenu.js, InputDebug.js, LeaderboardUI.js   HUD/menus DOM
+src/audio/
+  AudioManager.js                 SFX procéduraux, bus de volume musique/effets, persistance localStorage
+  MusicEngine.js                  musique "house piano" générée en direct (voir section Musique)
+scripts/verify-input.mjs    vérification headless permanente du pipeline clavier -> action -> mouvement
+                              dans les 3 modes à caméra 3e personne (`npm run test:input`) — ne couvre PAS
+                              le mode FPS (souris/pointer lock, pas de résonance caméra/joueur possible par
+                              construction, voir "Vue et tir (FPS)") — voir "Procédure de test" et
+                              "Pièges connus"
+```
+
+Le niveau aventure, le circuit karting et le niveau FPS sont **codés en dur** dans
+`Level.js`/`Circuit.js`/`FPSLevel.js` (pas de format de fichier de niveau séparé). Choix assumé
+pour un prototype : voir `docs/architecture.md`.
+
+## Conventions de code
+
+- Commentaires en français, code (noms de variables/fonctions) en anglais.
+- Pas de classe/état global implicite : tout passe par des instances explicites (les modes, leurs
+  entités) construites/détruites par `main.js`.
+- Les matériaux Three.js utilisent toujours `flatShading: true`, jamais de texture — c'est la
+  direction artistique du projet, à respecter pour tout nouvel élément visuel. **Exception
+  documentée** : `FPSLevel.js` applique une texture procédurale "blocky" (petit `CanvasTexture`
+  dessiné en JS, `NearestFilter`, aucun fichier image — voir `blockyTexture()`) sur les murs/sols,
+  pour le rendu "textures basse résolution" typique des FPS PS1, en gardant `flatShading: true`.
+  Ne pas étendre cette exception aux 3 autres modes (aplats de couleur unie voulus) ni la confondre
+  avec un vrai asset externe (voir ASSETS.md : c'est toujours 100% généré par code).
+- Les fonctions de mise à jour prennent `dt` (delta time en secondes) en premier paramètre.
+- Éléments répétés en grand nombre (barrières, arbres, rochers du circuit) : `THREE.InstancedMesh`,
+  pas un mesh par instance — voir `Circuit.js`.
+- Éviter d'ajouter des dépendances npm au-delà de `three` et `vite` sauf nécessité réelle.
+
+## Règles importantes
+
+- **Contrôles : toujours passer par l'abstraction d'actions**, y compris en karting. Le gameplay
+  ne doit jamais tester `event.key`/`event.code` directement. Utiliser `input.isDown('actionId')`
+  (continu) ou `input.consume('actionId')` (front montant, une fois par pression) — voir
+  `InputManager.js` et la liste des actions dans `KeyBindings.js` (`ACTIONS`). Le mapping touche
+  physique → action vient de `KeyBindingsStore`, rebindable en jeu et persisté en `localStorage`.
+  Toute nouvelle action doit être ajoutée à `ACTIONS` et aux deux presets `LAYOUT_PRESETS`
+  (`qwerty`/`azerty`) dans `KeyBindings.js`.
+- **Toujours `KeyboardEvent.code`, jamais `KeyboardEvent.key`** pour détecter une touche de
+  gameplay : `code` représente la position physique de la touche et reste cohérent quel que soit
+  le layout clavier (AZERTY/QWERTY/...). `key` n'est utilisé que pour l'affichage du libellé d'une
+  touche rebindée manuellement (voir `describeKey` dans `ControlsMenu.js`).
+- **Contrôles multi-modes** : les quatre modes réutilisent le **même** jeu d'actions (`ACTIONS`
+  dans `KeyBindings.js`), jamais un système clavier dédié par mode :
+  - `moveForward`/`moveBackward`/`moveLeft`/`moveRight` : déplacement (aventure), accélérer/
+    freiner/braquer (karting), avancer/ralentir/tourner (super-héros), avancer/reculer/strafe
+    gauche-droite (FPS) — mêmes touches physiques partout.
+  - `jump` : saut (aventure), frein à main/drift (karting), monter (super-héros), saut (FPS).
+  - `descend` (Ctrl) : descendre (super-héros uniquement).
+  - `run` : courir (aventure), — (karting, non utilisé pour l'accélération qui est sur
+    `moveForward`), boost (super-héros), sprint (FPS).
+  - `attack` (Q/A selon layout, ou clic gauche) : attaque tournoyante (aventure), tir principal
+    (FPS) — non utilisée par le karting ni le super-héros.
+  - `usePower` (E) : power-up (karting uniquement pour l'instant).
+  - `secondaryFire` (F, ou clic droit) : tir secondaire visé, dispersion réduite (FPS uniquement).
+  - `weaponSlot1`/`weaponSlot2`/`weaponSlot3` (1/2/3) : changement d'arme rapide (FPS uniquement,
+    seulement si l'arme correspondante a déjà été trouvée — voir `WeaponSystem.ownsWeapon`).
+  - `restart` (R) : recommencer la partie en cours — **globale**, gérée entièrement par
+    `main.js` (pas par les modes), voir section "Recommencer (touche R)".
+  En FPS, la souris pilote directement le yaw/pitch de la caméra (voir `FirstPersonCamera.js`,
+  section "Vue et tir (FPS)") — ce n'est **pas** une action de `ACTIONS`/`KeyBindings.js` (pas
+  rebindable, comme l'orbite caméra à la souris des 3 autres modes), seule la sensibilité serait à
+  exposer si un réglage devenait nécessaire un jour.
+  Ne jamais créer un deuxième jeu d'actions dupliqué pour un nouveau mode : ajouter l'action
+  manquante à `ACTIONS` + aux deux presets si besoin, comme fait pour `descend`/`secondaryFire`/
+  `weaponSlot1-3`.
+- **Panneau de debug des inputs (F1)** : `src/ui/InputDebug.js` affiche l'état ON/OFF de chaque
+  action avec la touche actuellement configurée. Utile pour diagnostiquer rapidement un problème
+  de mapping clavier (le distinguer d'un bug de logique de mouvement, voir "Pièges connus"). Actif
+  dans tous les modes, cliquable même en production (pas retiré du build) mais invisible tant qu'on
+  n'appuie pas sur F1.
+- **Ne pas** utiliser de moteur physique tiers (cannon, rapier, etc.) : les systèmes de collision
+  maison (`Collision.js` pour l'aventure, calcul de progression le long de la courbe pour le
+  karting, AABB simple contre les immeubles pour le super-héros) suffisent et doivent rester
+  lisibles.
+- **Ne pas** copier des assets, personnages, véhicules, circuits, villes ou niveaux d'un jeu
+  existant (notamment Crash Bandicoot / Crash Team Racing / Superman 64 / Quake / Doom / Quake II)
+  : tout est géométrie procédurale originale, inspirée du genre sans en reprendre les éléments
+  protégés (pas de plan de niveau, de nom d'arme/ennemi ni de logo repris tels quels).
+- Les personnages, karts, armes/ennemis FPS et le décor sont construits avec des primitives
+  Three.js, pas de modèles `.glb` importés — voir "Règles concernant les assets" ci-dessous.
+- Toute nouvelle plateforme (aventure) doit être ajoutée à la fois visuellement (`scene.add`) et
+  dans le tableau `platforms` (via `addPlatform` dans `Level.js`) pour être prise en compte par
+  les collisions.
+
+## Points importants Three.js
+
+- Les ombres sont activées (`renderer.shadowMap.enabled = true`, `THREE.BasicShadowMap` — ombres
+  dures non filtrées, cohérent avec le rendu PS1). Un mesh qui doit projeter/recevoir une ombre
+  doit avoir `castShadow`/`receiveShadow = true` explicitement (pas de valeur par défaut globale).
+- Le brouillard (`THREE.Fog`, créé par `createSceneWithFog` dans `SceneSetup.js`) masque le
+  clipping lointain et donne l'ambiance rétro — chaque mode choisit sa couleur/distances.
+- La caméra troisième personne (`ThirdPersonCamera`) est **générique** : un mode l'instancie avec
+  ses propres options (`distance`, `pitch`, `followLerp`, `turnLerp`...) mais partage la caméra
+  Three.js physique créée une seule fois par `createRenderer()`. Elle fait un raycast depuis la
+  cible vers la position désirée pour éviter de traverser le décor — passer la géométrie solide du
+  mode en `occluders` à `tpCamera.update(...)`.
+- **`ThirdPersonCamera.dispose()` doit être appelé** quand un mode se termine (voir
+  `AdventureMode.dispose()`/`KartingMode.dispose()`) : le constructeur attache des listeners
+  `window` (mousemove/mouseup) qui s'accumuleraient sinon à chaque relance de partie.
+- Les meshes ne sont pas retirées automatiquement de la scène ; toute suppression d'entité doit
+  appeler `scene.remove(mesh)` explicitement (voir `removeDeadEnemy`, `PowerUpSystem.dispose()`).
+- **`scene.remove(mesh)` ne libère pas les ressources GPU** (VBO/IBO, programmes de shader
+  compilés, shadow maps) — seul un appel explicite à `geometry.dispose()`/`material.dispose()` le
+  fait (fuite classique Three.js, cf. la FAQ officielle "How to dispose of objects"). Chaque mode
+  recrée sa `THREE.Scene` entièrement à chaque lancement/relance (niveau/circuit/ville rebâtis à
+  chaque fois, voir plus haut) : `AdventureMode.dispose()`/`KartingMode.dispose()`/
+  `SuperHeroMode.dispose()` appellent donc `disposeObject3D(this.scene)` (`SceneSetup.js`), qui
+  traverse toute la scène et dispose géométries/matériaux/shadow maps/buffers d'`InstancedMesh` —
+  sans ça, chaque RECOMMENCER ou aller-retour menu↔mode accumule indéfiniment des ressources GPU
+  jamais libérées (trouvé lors de l'audit de l'architecture d'input, voir "Pièges connus"). Piège :
+  un sous-système qui retire déjà ses propres meshes de la scène dans son `dispose()` (ex.
+  `ParticleSystem`, `PowerUpSystem`, `MissionManager`) doit **aussi** disposer leurs
+  géométries/matériaux lui-même à ce moment-là — une fois détachés de la scène, le passage
+  `disposeObject3D(this.scene)` du mode ne les traversera plus. Réutiliser un matériau/une
+  géométrie sur la scène **suivante** après `dispose()` reste sûr (Three.js recompile simplement
+  au prochain rendu) : c'est pour ça que `Level.js` peut garder son objet `MATS` en singleton de
+  module sans précaution particulière.
+
+## Système de course (karting)
+
+- **Circuit** : grand tracé en boucle fermée (`CONTROL_POINTS` dans `Circuit.js`, ~560m, 320
+  échantillons) organisé en sections nommées et clairement identifiables visuellement (décor variant
+  par zone, voir `SECTIONS`/`buildDecor`) : ligne droite de départ -> virages -> section technique
+  (chicane) -> montée -> descente -> grande ligne droite -> derniers virages -> arrivée. Conçu en
+  forme de "stade" allongé (deux longues lignes droites reliées par deux complexes de virages)
+  précisément pour garantir par construction qu'aucune section ne repasse près d'une autre — voir
+  `docs/architecture.md` pour le détail et la méthode de validation (simulation headless : absence
+  d'auto-intersection, virages franchissables, IA capable de boucler les 3 tours aux deux extrêmes
+  de `skill`). Si le tracé est encore modifié, revalider avec la même méthode plutôt qu'en jugeant
+  au visuel seul.
+- **Progression** : `getTrackProgress(circuit, position)` (dans `Circuit.js`) retrouve le point le
+  plus proche sur les échantillons du circuit (recherche brute sur les ~320 points, uniformément
+  espacés par longueur d'arc) et renvoie la distance parcourue + l'écart latéral par rapport à
+  l'axe (utilisé pour la détection hors-piste).
+- **Anti-triche** : un tour n'est validé que si le kart a franchi **tous les checkpoints dans
+  l'ordre** (`kart.nextCheckpoint` incrémenté un par un, 12 checkpoints répartis sur tout le tracé)
+  avant de repasser sur la ligne départ/arrivée — voir `RaceManager._completeLap`. Un demi-tour sur
+  la ligne, ou un raccourci qui saute un ou plusieurs checkpoints, ne valident donc pas de tour.
+- **Classement** : trié par distance totale parcourue (`(lap-1)*trackLength + progressDistance`),
+  recalculé chaque frame dans `RaceManager.update`.
+- **IA** : `AIController` vise un point "lookahead" plus loin sur la piste (pas de pathfinding,
+  le circuit est un simple anneau de points) et module l'accélération selon l'angle à corriger.
+  Chaque IA a un `skill` (0.85–1.15) pour varier les vitesses de pointe et permettre les
+  dépassements.
+- **Power-ups** : un seul objet détenu à la fois (`kart.heldPowerUp`), utilisé via
+  `PowerUpSystem.use(kart)`. Les IA utilisent automatiquement leur objet dès qu'elles en
+  ramassent un (comportement simple, voir `AIController.consumePendingPowerUpUse`) — elles ne
+  visent pas stratégiquement.
+
+## Vol et missions (super-héros)
+
+- **Yaw piloté directement, pas "tourne pour suivre la caméra"** : `Hero.yaw` change directement
+  selon `steerInput` (comme `Kart.js`), il ne dépend jamais du yaw de la caméra. C'est un choix
+  délibéré pour éviter par construction la résonance caméra/joueur documentée dans "Pièges
+  connus" — ne pas migrer le héros vers le patron turn-to-move de `Player.js` sans relire cette
+  section.
+- **Missions séquentielles** (`MissionManager.js`) : phase `rings` (parcours de 10 anneaux dans
+  l'ordre, `nextRingIndex` incrémenté un par un comme les checkpoints du karting) puis phase
+  `rescue` (voler jusqu'au civil, le récupérer, le ramener à la base — l'immeuble le plus haut de
+  la ville) puis `complete`. Chaque phase a son propre chrono (`RING_TIME_LIMIT`/
+  `RESCUE_TIME_LIMIT`) ; dépasser le temps déclenche `onMissionFailed`.
+- **Hauteur des anneaux ajustée automatiquement** (`maxBuildingHeightNear` dans
+  `MissionManager.js`) : chaque anneau est relevé pour garder au moins 6m de dégagement au-dessus
+  des immeubles dans un rayon de 12m, pour garantir un couloir de vol franchissable — voir "Pièges
+  connus" pour le bug que ça corrige.
+- **Caméra dynamique** : `SuperHeroMode._updateCamera` fait varier `tpCamera.distance` et
+  `camera.fov` selon la vitesse/le boost (recul + léger élargissement du FOV), en plus du suivi
+  standard de `ThirdPersonCamera`. `dispose()` restaure le FOV d'origine de la caméra partagée —
+  ne pas oublier ça si un autre mode ajoute lui aussi une modulation de FOV.
+
+## Vue et tir (FPS)
+
+- **Caméra pilotée directement par la souris, pas de résonance possible par construction** :
+  `FirstPersonCamera.js` change `yaw`/`pitch` directement à partir de `movementX`/`movementY`
+  (Pointer Lock API), et `FPSPlayer.update` déplace le joueur dans le référentiel de cette caméra
+  (`fpCamera.forward`/`fpCamera.right`). Contrairement au patron "tourne pour avancer" de
+  `Player.js` (aventure) — voir "Pièges connus" pour la boucle de rétroaction que ce patron peut
+  créer — rien ici ne fait dépendre le yaw du joueur d'une cible dérivée elle-même du mouvement :
+  même famille de choix que `Kart.js`/`Hero.js` (yaw piloté directement), pas une coïncidence.
+- **Convention de cap différente de `Player.js`/`Kart.js`/`Hero.js`** : `FirstPersonCamera` pilote
+  `camera.rotation` (ordre `'YXZ'`) directement plutôt que via `lookAt()`, donc la formule
+  `forward(yaw) = (sin(yaw), cos(yaw))` des 3 autres modes ne s'applique **pas** telle quelle ici —
+  voir les commentaires de `forward`/`right` dans `FirstPersonCamera.js` (dérivées et vérifiées
+  séparément contre `camera.matrixWorld`). Ne pas "harmoniser" ces formules avec les 3 autres modes
+  par réflexe sans revalider de la même façon (voir "Pièges connus", méthode de simulation
+  headless) — c'est pour cette même raison que `scripts/verify-input.mjs` ne couvre pas le FPS
+  (partie E, spécifique aux modes à `ThirdPersonCamera`/`lookAt()`).
+- **Niveau** (`FPSLevel.js`) : couloirs/salles codés en dur comme boîtes (`solids`/`occluders`),
+  réutilisant directement `findGroundY`/`isWallBlocked` de `Collision.js` (même patron de
+  résolution X/Z séparée que `Player.js`/`FPSPlayer.js`, pour glisser le long des murs). Tracé :
+  départ → couloir → salle A (clé rouge, 1er ennemi) → porte rouge → couloir piège (sol toxique,
+  coude en L) → zone de combat (+ branche secrète non solide, "mur loyal") → ascenseur → mezzanine
+  (clé bleue, ennemi lourd) → porte bleue → fin. Pas de collision de plafond (même simplification
+  assumée que le reste du projet) : plafonds posés assez haut pour ne jamais se sentir. Les dalles
+  de raccord entre segments de sol bornés indépendamment sont volontairement larges (`PAD`) —
+  géométrie validée par simulation headless de traversée complète (méthode identique à celle des
+  "Pièges connus" du karting/super-héros, script jetable supprimé une fois vérifié).
+- **Portes/clés** : `door.open` ne devient vrai que si `player.hasKey(door.locked)` à portée (voir
+  `FPSMode._updateDoors`) ; l'animation d'ouverture (translation verticale, `door.timer`) est gérée
+  par `updateFPSLevel`, même patron que les plateformes mobiles de `Level.js`.
+- **Armes** (`Weapons.js`) : 3 armes bien distinctes (silhouette, pas 3 variantes repeintes) —
+  pistolet et shotgun en hitscan (`THREE.Raycaster` contre occluders + hitboxes ennemies), arme à
+  énergie (trouvée dans le secret) en projectile réel mis à jour comme les missiles de karting
+  (`PowerUps.js`). Modèles attachés directement à la caméra partagée (`camera.add`) : comme
+  `FirstPersonCamera` pilote `camera.rotation` chaque frame, un enfant de la caméra suit
+  automatiquement, aucun code d'orientation supplémentaire nécessaire.
+- **Ennemis** (`Enemies.js`) : FSM partagée par les 3 types (mêlée/distance/lourd) —
+  `idle → chase → attack → hurt → death`, pas de pathfinding (poursuite directe avec glissement le
+  long des murs via `isWallBlocked`, même patron que le joueur). Seul le type `ranged` vérifie la
+  ligne de vue (`_hasLineOfSight`, raycast) avant d'attaquer, vu sa portée qui traverserait
+  plusieurs salles sans ça ; mêlée/lourd n'attaquent qu'au contact.
+- **Dégâts/armure** : `FPSPlayer.takeDamage` fait absorber ~66% des dégâts par l'armure tant qu'il
+  en reste (convention FPS classique), le reste réduit la vie. Chute mortelle : dégâts si vitesse
+  verticale à l'atterrissage sous `FALL_DAMAGE_THRESHOLD`, mort immédiate sous `VOID_DEATH_Y`
+  (tomber hors du niveau, ex. sous l'ascenseur). `deathReason` (`'combat'`/`'fall'`) distingue les
+  deux pour l'écran de fin.
+- **Signalétique du danger (sol toxique, `FPSLevel.js`)** : un seul signal (juste la couleur du
+  sol) ne suffisait pas à se lire comme "danger" avant d'y marcher — trois signaux redondants
+  combinés : bande de rayures jaune/noir (texture procédurale `hazardStripeTexture`) le long des
+  bords, 2 panneaux d'avertissement (`buildWarningSign`, texture `warningSignTexture`) plantés
+  avant le bord d'approche, et pulsation + bulles de particules émises en continu
+  (`MATS.hazard.emissiveIntensity` dans `updateFPSLevel`, bulles dans `FPSMode._updateHazards`) —
+  ces bulles sont émises **indépendamment de la présence du joueur dedans**, pour que le danger se
+  voie de loin, pas seulement une fois dessus. Ni les rayures ni les panneaux ne sont ajoutés à
+  `solids`/`occluders` (purement décoratifs, pas de risque de bloquer le passage ou le tir).
+- **Arme vue-caméra agrandie + flash de tir** (`Weapons.js`) : `VIEWMODEL_SCALE` (1.6) et
+  `restPosition` rapproché de la caméra font que l'arme occupe une vraie portion du cadre (look
+  Doom/Quake), pas juste une silhouette discrète en coin d'écran. Chaque modèle porte une
+  `PointLight` au museau dont l'intensité suit directement `recoilAmount` dans `update()` — un
+  flash de tir "gratuit", synchronisé avec le recul/le kick de caméra sans minuteur séparé.
+- **Boss de fin** (`Boss.js`, classe `FPSBoss`) : dort (`state: 'dormant'`) à son point d'apparition
+  (fond de la salle finale) jusqu'à ce que le joueur franchisse `level.bossTriggerZ` (juste après
+  la porte bleue) — `FPSMode._updateBoss` appelle alors `boss.activate()`. FSM volontairement plus
+  simple que celle des 3 ennemis normaux malgré sa taille/ses dégâts supérieurs (demande explicite
+  du projet : un boss fiable plutôt qu'une machine à états complexe et fragile) :
+  `dormant → intro → chase ↔ attack(mêlée|distance) / charge → dead`. Phase dérivée directement du
+  % de vie restant (`get phase()`, pas un état séparé à faire dériver) : phase 2 (≤66% de vie)
+  débloque une charge (dash direct, dégâts élevés, cooldown long) réservée à moyenne portée ; phase
+  3 (≤33%) accélère déplacement et cadence de tir. Chaque attaque a un "tell" visuel (léger pulse
+  d'échelle du mesh pendant le windup, même patron que `Enemies.js`) pour rester lisible. Même
+  patron de hitbox séparée du mesh que `FPSEnemy` (`userData.enemy` lu par `Weapons.js`) — le boss
+  est donc automatiquement ciblable par les armes sans code de tir dédié, voir
+  `FPSMode._targetableHitboxes()`. **La victoire est déclenchée par la mort du boss, pas par la
+  position du joueur** (`update()` teste `!this.boss.alive`, avec un court délai avant la
+  transition de phase pour laisser voir/entendre l'explosion) : le boss est donc réellement
+  nécessaire pour terminer le niveau, il ne peut pas être contourné.
+  - **Piège trouvé en écrivant cette fonctionnalité (voir aussi "Pièges connus")** : détecter la
+    mort du boss en comparant `boss.alive` avant/après l'appel à `boss.update()` DANS
+    `_updateBoss()` ne se déclenche jamais en pratique, parce que `_updateWeapons()` (appelée plus
+    tôt dans le même frame par `update()`) tue déjà le boss de façon synchrone via
+    `_damageEnemy()` — au moment où `_updateBoss()` s'exécute à son tour, `boss.alive` est donc
+    déjà `false` avant même le premier appel de ce frame, jamais pendant. Le feedback de mort
+    (`stats.bossKilled`, son, particules, message HUD) est géré directement dans `_damageEnemy()`,
+    à l'endroit où la transition vivant → mort est réellement observée — trouvé par un test
+    headless qui simulait tuer le boss puis vérifiait `stats.bossKilled`/le score final (voir
+    "Procédure de test").
+- **Chronomètre speedrun** (`FPSMode.elapsedTime`) : incrémenté de `dt` en tout début
+  d'`update()`, qui commence lui-même par `if (this.phase !== 'playing') return;` — le
+  chronomètre n'avance donc jamais avant le lancement (le mode n'existe pas encore), jamais
+  après la mort/victoire (le garde coupe court), et jamais pendant la pause SANS code dédié
+  : `main.js` n'appelle simplement pas `update()` tant que `App.PAUSE` est actif (voir
+  "Pause"), donc rien n'incrémente `elapsedTime` — la pause exclut le temps par construction,
+  pas par soustraction après coup. `_finalTime` fige la valeur exacte au moment où le coup
+  fatal tue le boss (dans `_damageEnemy`, PAS dans le délai de transition d'écran de ~1.3s qui
+  suit — voir le piège boss juste au-dessus, même famille de bug) : c'est cette valeur, pas
+  `elapsedTime` au moment de l'écran de victoire, qui est utilisée pour le score et transmise
+  au leaderboard via `onVictory({ score, time })`. Voir "Score et leaderboard arcade" pour la
+  pondération du temps dans le score.
+- **HUD/son/musique** : `FPSHUD.js` (vie/armure/munitions/arme/clés/messages/crosshair réactif, +
+  chronomètre (`#fps-time`, format MM:SS.CC — voir `formatTime` dans `KartingHUD.js`,
+  réutilisé plutôt que dupliqué) + barre de vie du boss affichée uniquement pendant le combat — `state.boss` dans
+  `getHudState()`, `null` tant qu'il est dormant ou déjà vaincu), SFX dédiés dans
+  `AudioManager.js` (sections "SFX FPS" et "SFX boss"), musique `MusicEngine.start('fps')` —
+  preset le plus sombre/nerveux des quatre (voir section Musique). **Le combat de boss réutilise
+  cette même musique plutôt que d'en ajouter une 5e** (choix délibéré, pas un oubli : un preset
+  dédié aurait touché `MusicEngine.js` pour un gain d'ambiance marginal — le rugissement
+  d'activation, la lumière rouge de l'arène et la barre de vie suffisent à signaler le combat) ;
+  le pointer lock est relâché automatiquement par le navigateur pendant les menus/la pause ;
+  `main.js` le redemande explicitement (`fpCamera.requestLock()`) au moment de reprendre depuis la
+  pause, dans le même geste utilisateur que le clic sur CONTINUER.
+
+## Pause
+
+`main.js` gère la pause de façon centrale : Échap met de côté l'instance de mode active
+(`pausedMode`) sans appeler `update()` dessus tant que `App.PAUSE` est actif — c'est une pause
+réelle (aucune logique gameplay, aucune IA, aucun timer de course n'avance), pas un simple voile
+visuel. `AudioManager.pauseMusic()`/`resumeMusic()` suspendent/reprennent le `AudioContext` en même
+temps (voir section Musique) pour que la musique se fige aussi, sans coupure au réveil. Le menu
+pause propose RECOMMENCER (`restartCurrentMode()`, relance le mode courant via
+`startAdventure()`/`startKarting()`/`startSuperHero()`/`startFPS()`, recréant une instance fraîche
+comme un lancement normal) en plus de CONTINUER / OPTIONS / RETOUR AU MENU. Cas particulier FPS :
+le pointer lock (souris capturée) est relâché automatiquement par le navigateur dès que la pause
+s'affiche ; `resumeFromPause()` le redemande explicitement (`fpCamera.requestLock()`) pour reprendre
+sans clic supplémentaire sur le canvas — voir "Vue et tir (FPS)".
+
+## Recommencer (touche R)
+
+Action globale `restart` (voir `ACTIONS` dans `KeyBindings.js`, touche R physique dans les deux
+presets), entièrement gérée par `main.js` — les modes ne savent pas qu'elle existe. Deux
+comportements selon le contexte, pour équilibrer sécurité (éviter une perte de partie accidentelle)
+et rapidité :
+
+- **Pendant une partie** (`App.ADVENTURE`/`KARTING`/`SUPERHERO`/`FPS`) : il faut **maintenir** R pendant
+  `RESTART_HOLD_DURATION` (0.6s) — `updateRestartHold(dt)`, appelée chaque frame depuis
+  `animate()`, accumule la durée de maintien via `input.isDown('restart')` et affiche un
+  indicateur partagé (`#restart-hold-indicator`, une seule fois dans `index.html`/`style.css`, pas
+  dupliqué par mode) avec une barre de progression. Relâcher avant le seuil annule sans effet. Un
+  garde-fou (`restartArmed`) empêche de redéclencher en boucle tant que la touche reste maintenue
+  après un déclenchement — il faut relâcher puis ré-appuyer pour recommencer une seconde fois.
+- **Depuis le menu pause** (`App.PAUSE`) : effet **immédiat** sur une simple pression
+  (`input.consume('restart')`), sans maintien — le joueur a déjà l'intention explicite d'être dans
+  ce menu, comme pour le bouton RECOMMENCER qu'il duplique.
+
+Dans les deux cas, le redémarrage passe par `restartCurrentMode(state)`, qui appelle
+`startAdventure()`/`startKarting()`/`startSuperHero()`/`startFPS()` — **exactement le même chemin
+qu'un lancement normal ou que RECOMMENCER en pause** : nouvelle instance de mode, ancienne disposée
+via `disposeActiveMode()`. Le reset est donc réellement complet par construction (position, vies/
+gemmes/ennemis, tours/checkpoints/IA/power-ups, mission/timer, vie/armure/munitions/clés/portes...
+— voir "Architecture multi-mode") sans code de réinitialisation dédié à écrire ni à maintenir.
+
+## Musique (house piano procédurale)
+
+`MusicEngine.js` séquence en direct (scheduler "lookahead" WebAudio classique, pas de fichier
+audio) un kick 4 temps, un clap, des hi-hats, une basse et des arpèges de piano en accords
+(progression I-V-vi-IV). Quatre presets, même moteur, réglages différents (BPM, énergie,
+registre) : `start('adventure')` (124 BPM, plus posé — aussi le défaut), `start('karting')`
+(136 BPM, plus intense : kick/basse plus forts, hi-hats supplémentaires), `start('superhero')`
+(tempo intermédiaire, plus aérien/héroïque, piano plus présent, moins de percussions), et
+`start('fps')` (le plus sombre/industriel des quatre : tempo nerveux, kick et basse plus lourds —
+voir "Vue et tir (FPS)"). Comme la musique est générée note par note en continu plutôt que lue
+depuis un fichier borné, il n'y a **par construction aucune coupure audible** entre deux "tours" de
+boucle — ne pas remplacer ce système par un fichier audio bouclé sans préserver cette propriété.
+`AudioManager` expose `startMusic(track)`, `stopMusic()`, `pauseMusic()`/`resumeMusic()` (utilisées
+par la pause), et deux bus de volume (`setMusicVolume`/`setSfxVolume`, en 0–1) persistés en
+`localStorage` et pilotés depuis OPTIONS → AUDIO (`ui/AudioMenu.js`).
+
+## Score et leaderboard arcade
+
+- **Générique par construction, pas 4 implémentations séparées** : `src/game/Leaderboard.js`
+  (`LeaderboardStore`) ne connaît que des ids de chaîne (`GAME_IDS = ['adventure', 'karting',
+  'superhero', 'fps']`) — ajouter un 5e jeu un jour ne demande qu'un id de plus dans `GAME_IDS`/
+  `GAME_LABELS`, aucun autre code à toucher. `src/ui/LeaderboardUI.js` (l'overlay de saisie du
+  pseudo + le rendu du tableau top 10) ne connaît pas non plus les modes de jeu, seulement
+  `LeaderboardStore` — même patron que `ControlsMenu`/`AudioMenu` (DOM pur, pas de dépendance
+  Three.js).
+- **Persistance** : un seul objet `{ adventure: [...], karting: [...], superhero: [...], fps: [...] }`
+  en `localStorage` (`retro-adventure-leaderboard-v1`, même convention de clé versionnée que
+  `KeyBindings.js`/`AudioManager.js`), chaque tableau trié par score décroissant et tronqué à 10
+  entrées à chaque `submit()` — jamais plus de 10 entrées stockées par jeu.
+- **Score calculé par mode, jamais par `main.js`** — sauf pour Aventure/Karting/Super-héros où le
+  calcul vit dans `main.js` (`computeAdventureScore`/`computeKartingScore`) faute de données
+  suffisantes dans les callbacks `onGameOver`/`onVictory`/`onFinish`/`onComplete` déjà existants
+  de ces 3 modes (délibéré : aller chercher cet état interne aurait touché des fichiers qui
+  fonctionnaient déjà, voir règle "évite les refactorings massifs"). Le FPS fait exception et
+  calcule son propre score (`FPSMode._computeScore`, à partir de `this.stats` — kills, secret
+  trouvé, boss vaincu, dégâts reçus — incrémenté au fil du jeu déjà en cours) car le mode était de
+  toute façon en cours de modification pour le boss ; le score est alors transmis dans le payload
+  du callback (`onGameOver({ reason, score })`/`onVictory({ score })`) plutôt que recalculé
+  ailleurs. Formules volontairement simples (pas de multiplicateurs/combo) — voir le code pour le
+  détail exact de chaque formule plutôt que de le dupliquer ici (à tenir à jour à un seul endroit).
+- **Flux "NEW HIGH SCORE"** : chaque écran de fin de partie appelle `maybeOfferHighScore(gameId,
+  score)` juste après son calcul — si `leaderboard.isHighScore(gameId, score)` (score > 0 ET
+  au-dessus du 10e actuel), l'overlay `LeaderboardUI.promptHighScore()` s'affiche par-dessus et
+  capture le clavier (3-6 caractères alphanumériques, majuscules, Retour arrière, Entrée pour
+  valider, Échap pour annuler sans enregistrer) jusqu'à validation/annulation. **`.key` (pas
+  `.code`)** volontairement pour cette saisie : c'est du texte, pas une action de gameplay — voir
+  la distinction déjà faite pour `describeKey()` dans `ControlsMenu.js`. Le nom est filtré deux
+  fois (à la frappe dans `LeaderboardUI`, puis à nouveau par `sanitizeName()` dans
+  `LeaderboardStore.submit()` — défense en profondeur) et toujours affiché via `textContent`,
+  jamais `innerHTML`, pour qu'un pseudo ne puisse jamais injecter de HTML dans la page.
+- **Piège de timing corrigé pendant le développement** : le listener `keydown` global de
+  `main.js` (gestion d'Échap pour la pause) est enregistré **avant** celui de l'overlay de saisie
+  du pseudo (créé dynamiquement, bien plus tard) — sur un même `EventTarget` (`window`), les
+  listeners s'exécutent dans leur ordre d'enregistrement, donc `stopPropagation()`/
+  `stopImmediatePropagation()` dans le listener de l'overlay n'empêcherait PAS celui de `main.js`
+  de s'exécuter en premier. Corrigé par un drapeau explicite (`leaderboardUI.isActive`), vérifié
+  en tout début du listener Échap de `main.js`, plutôt que de compter sur l'ordre
+  d'enregistrement — voir "Pièges connus" pour la règle générale à en tirer.
+- **Navigation** : MENU PRINCIPAL → LEADERBOARD → sélection du jeu → top 10 → ← RETOUR — même
+  patron que OPTIONS → CONTRÔLES. Les boutons LEADERBOARD des 7 écrans de fin de partie (un par
+  jeu × victoire/défaite, sauf l'échec de mission super-héros qui n'a pas de score, voir plus
+  haut) sautent directement l'étape de sélection (le jeu est déjà connu) et reviennent au menu
+  principal depuis la liste plutôt qu'à l'écran de fin déjà quitté (`leaderboardListFromSelect`
+  dans `main.js` distingue les deux origines pour que ← RETOUR ramène au bon endroit).
+
+## Règles concernant les assets
+
+- Aucun asset externe (image, modèle, son, musique) n'est utilisé, dans aucun des quatre modes.
+  Tout est généré par code (géométries Three.js assemblées en primitives, matériaux de couleur
+  unie ou texture procédurale via `CanvasTexture` pour le FPS — voir "Conventions de code",
+  WebAudio pour les sons ET la musique). C'est un choix délibéré (pas seulement historique) : il
+  élimine tout risque de droits d'auteur et garde le dépôt léger — voir
+  [ASSETS.md](./ASSETS.md) pour la justification complète et le tableau de suivi.
+- Si un vrai asset externe devient nécessaire un jour, il doit être : (1) sous une licence
+  permettant explicitement la redistribution (CC0, CC-BY compatible, domaine public...), (2) placé
+  dans `public/`, (3) documenté avec sa source et sa licence dans `ASSETS.md`. Ne jamais utiliser
+  un asset extrait d'un jeu commercial existant.
+
+## Procédure de test
+
+Pas de suite de tests automatisés (voir `.claude/skills/testing/`). Vérification manuelle après
+toute modification :
+
+1. `npm run build` doit passer sans erreur (attrape les erreurs d'import/syntaxe en premier).
+2. `npm run test:input` doit passer (script headless permanent, `scripts/verify-input.mjs`) :
+   vérifie AZERTY (Z/S/Q/D) et QWERTY (W/S/A/D) jusqu'à l'action, la direction réelle du
+   déplacement dans les 3 modes à `ThirdPersonCamera` — aventure, karting, super-héros (y compris
+   l'absence de résonance caméra/joueur en aventure), et — partie E — la direction ABSOLUE
+   gauche/droite contre la vraie matrice caméra Three.js (pas seulement des angles relatifs, voir
+   "Pièges connus" pour pourquoi ça ne suffit pas). **Ne couvre pas le mode FPS** (souris/pointer
+   lock, hors du champ de ce script — vérifier le FPS manuellement, point 5bis ci-dessous). À
+   lancer systématiquement si `KeyBindings.js`, `InputManager.js`, `Player.js`,
+   `ThirdPersonCamera.js`, `KartingMode.js`, `SuperHeroMode.js`, `Kart.js` ou `Hero.js`
+   changent.
+3. `npm run dev`, ouvrir le jeu : le menu principal doit afficher les 4 boutons (AVENTURE,
+   KARTING, SUPER HERO, FPS) + OPTIONS.
+4. **Mode Aventure** : déplacement/course/saut/attaque, un précipice, la plateforme mobile et
+   celle qui tombe, un ennemi de chaque type, une chute mortelle + respawn, la victoire.
+5. **Mode Karting** : décompte 3-2-1-GO, accélération/frein/marche arrière/virage/drift, sortie de
+   piste (ralentissement), un **tour complet** avec passage de tous les checkpoints dans l'ordre
+   (le circuit est long — ~560m, 12 checkpoints — vérifier qu'aucune section ne semble se
+   raccourcir ou se raccrocher au hasard), les 3 IA qui bouclent aussi la course, un power-up de
+   chaque type, la fin de course (3 tours) et l'écran de résultats.
+5bis. **Mode FPS** : clic sur le canvas pour capturer la souris (pointer lock), déplacement/
+   saut/sprint, viser à la souris, tir principal + tir secondaire visé, changement d'arme (1/2/3),
+   les 3 types d'ennemis, le piège au sol identifiable AVANT d'y marcher (panneaux + rayures +
+   bulles visibles de loin), ramassage vie/armure/munitions, clé rouge → porte rouge, la zone
+   secrète (arme à énergie), l'ascenseur, clé bleue → porte bleue, l'arrivée dans la salle finale
+   déclenche bien le boss (rugissement + barre de vie au HUD), ses attaques mêlée/distance/charge
+   sont identifiables avant de toucher, sa mort affiche le feedback (particules/son/message) ET
+   déclenche la victoire après le court délai prévu (le niveau ne doit **pas** pouvoir être fini
+   sans le vaincre), une mort du joueur (combat ET chute dans le vide) affiche ÉLIMINÉ avec un
+   score, et la victoire affiche ZONE SÉCURISÉE avec un score cohérent (kills/secret/boss/dégâts).
+6. Échap doit mettre en pause dans les quatre modes et permettre de reprendre exactement où on en
+   était (position, vitesse, chrono/tours/mission, vie/munitions en FPS) ; en FPS, la souris doit
+   se re-capturer automatiquement en cliquant CONTINUER (sans avoir à recliquer sur le canvas).
+7. Maintenir R ~0.6s pendant une partie doit afficher l'indicateur de progression puis
+   recommencer une fois le seuil atteint (relâcher avant annule) ; une simple pression sur R depuis
+   le menu pause doit recommencer immédiatement — dans les quatre modes.
+8. AZERTY (Z=avancer, S=reculer, Q=gauche, D=droite, R=recommencer) ET QWERTY doivent fonctionner
+   dans les quatre modes ; un rebinding personnalisé dans OPTIONS → CONTRÔLES doit être respecté
+   par les quatre.
+9. OPTIONS → CONTRÔLES : la liste (14 actions désormais, avec les actions FPS) doit défiler si
+   besoin et le bouton ← RETOUR (en bas de la liste) doit toujours être atteignable et ramener à
+   OPTIONS, lui-même ramenant au menu principal ou à la pause selon d'où OPTIONS a été ouvert —
+   voir "Pièges connus" pour le bug de débordement que ça a corrigé.
+10. **Leaderboard** : depuis le menu principal, LEADERBOARD → un jeu → top 10 (vide au premier
+    lancement) → ← RETOUR (deux niveaux). Terminer une partie avec un score qui entre dans le top
+    10 doit afficher l'overlay NEW HIGH SCORE ; taper 3-6 caractères alphanumériques, Retour
+    arrière pour corriger, Entrée pour valider (désactivé sous 3 caractères), Échap pour annuler
+    sans enregistrer. Le score doit apparaître dans le bon classement (jamais celui d'un autre
+    jeu), rester après un rechargement de page (`localStorage`), et le bouton LEADERBOARD de
+    chaque écran de fin de partie doit ouvrir directement le classement du jeu concerné.
+
+## Pièges connus
+
+- **Super-héros — anneau piégé dans un pâté d'immeubles denses** : le tracé du parcours
+  d'anneaux (`buildRingCourse` dans `MissionManager.js`) fixe des hauteurs de base "à la main",
+  mais celles-ci sont ensuite systématiquement relevées via `maxBuildingHeightNear` pour rester
+  au-dessus des immeubles environnants. Sans cet ajustement, un anneau placé en pleine zone dense
+  (ville "petite et dense" par choix, voir `City.js`) pouvait piéger le joueur dans des collisions
+  répétées avant même d'atteindre le premier anneau (confirmé par simulation headless : 70s et 26
+  collisions pour rallier le 2e anneau sans l'ajustement, contre ~10s et 0 collision avec). Si le
+  tracé (`points` dans `buildRingCourse`) ou la génération de la ville changent, revérifier que
+  cet ajustement de hauteur reste actif plutôt que de simplement déplacer un anneau au cas par cas.
+- **Super-héros / Karting — pénalité de collision trop punitive** : `Hero.js` et `Kart.js`
+  réduisent la vitesse au contact d'un obstacle (immeuble / barrière) volontairement peu
+  agressivement (`*0.85` et non `*0.5`), avec en plus une petite poussée verticale côté héros pour
+  aider à "passer par-dessus". Une pénalité trop forte crée un blocage en boucle (vitesse tuée à
+  chaque contact → plus assez de vitesse/braquage pour s'écarter → nouveau contact) — le même
+  bug que celui découvert et corrigé pour l'IA karting (voir plus bas), retrouvé indépendamment
+  côté vol lors du développement du mode super-héros. Ne pas durcir ces coefficients sans retester
+  via simulation headless qu'un trajet automatique reste fluide.
+- **Karting — IA bloquée contre les barrières** : `speedFactor` (qui pilote le taux de braquage,
+  dans `Kart.update`) a un plancher minimum délibérément élevé (0.45, pas plus bas). En dessous,
+  un kart ralenti par un choc contre une barrière ne peut plus braquer assez fort pour s'en
+  écarter, la retape, reperd de la vitesse, etc. — boucle de rétroaction qui bloquait quasiment
+  les IA en place (confirmé par simulation headless : ~9% du tour parcouru en 60s avec un plancher
+  à 0.15, contre un tour complet en ~13s avec 0.45). Ne pas rebaisser ce plancher sans retester
+  qu'une IA termine bien la course.
+- **Karting — collision de piste** : `Kart.js` fait un vrai recalage de position (collision
+  "dure") contre les barrières via `WALL_MARGIN`, qui **doit correspondre** à la position des
+  barrières dans `Circuit.js` (centre à `TRACK_WIDTH/2 + 0.6`, largeur 0.4 → face intérieure à
+  `TRACK_WIDTH/2 + 0.4`). Si la largeur ou la position des barrières change dans `Circuit.js`,
+  mettre `WALL_MARGIN` à jour en conséquence, sinon le kart traverse visuellement la barrière
+  avant de s'arrêter (ou s'arrête avant de l'atteindre).
+- **Karting — décor près du départ** : `buildDecor` dans `Circuit.js` exclut explicitement toute
+  végétation/rocher dans une zone de `START_CLEARANCE_AHEAD`/`START_CLEARANCE_BEHIND` mètres
+  autour de la ligne de départ (devant ET derrière, car la grille de départ est placée derrière
+  la ligne). Un bug précédent plaçait du décor avec une marge latérale minimale nulle
+  (exactement `TRACK_WIDTH/2`), ce qui pouvait faire apparaître un arbre pile sur la trajectoire
+  de départ. Si le tracé (`CONTROL_POINTS`) change et que la grille de départ se retrouve à nouveau
+  trop proche d'un virage, ajuster ces constantes plutôt que déplacer un élément de décor au cas
+  par cas.
+- **AZERTY/QWERTY** : les touches de déplacement et l'attaque utilisent volontairement le **même
+  `code` physique** dans les deux presets (`KeyW`/`KeyA`/`KeyS`/`KeyD`/`KeyQ`) — seul le `label`
+  affiché change ("Z" vs "W", "A" vs "Q"). C'est normal : la touche "avancer" est toujours la même
+  touche physique quel que soit le layout choisi dans le menu. Ne pas "corriger" ça en donnant des
+  codes différents aux deux presets.
+- Le mouvement des modes à contrôles "caméra-relatifs + tourne-pour-avancer" (aventure, et tout
+  futur mode qui réutilise ce patron, ex. vol du mode super-héros) est relatif à
+  `cameraYaw + PI` (la direction *regardée* par la caméra), pas à `cameraYaw` seul (qui est la
+  direction de l'*offset* caméra, opposée). Un bug historique ("Z/S inversés") venait d'un oubli de
+  ce `+ PI` dans `Player.js`.
+- **Bug plus profond, trouvé par simulation headless (voir méthode ci-dessous) : ce même patron
+  "le joueur tourne vers une cible dérivée du yaw caméra, et la caméra suit le yaw du joueur" crée
+  une boucle de rétroaction qui, pour une entrée proche de 180° (reculer), n'a PAS de point fixe
+  stable — elle converge vers une ROTATION PERPÉTUELLE du personnage ET de la caméra (le
+  personnage tourne indéfiniment sur lui-même à vitesse constante au lieu d'avancer/reculer),
+  perçu par le joueur comme des contrôles cassés ou inversés bien après la correction du simple
+  `+ PI`.** Fixé par deux mesures complémentaires, toutes deux dans `ThirdPersonCamera.js`
+  (génériques, donc valables pour tout mode qui réutilise cette classe) :
+  1. `ThirdPersonCamera.update(..., { freezeYaw })` : le mode appelant doit geler le suivi de la
+     caméra tant que la cible a un déplacement actif (`player.hasMoveInput` côté aventure) —
+     casse la boucle en rendant le yaw cible du joueur constant pendant tout l'appui. La caméra ne
+     recommence à suivre que lorsque la cible est immobile (convergence simple, sans boucle).
+  2. `options.initialYaw` au constructeur : la caméra doit être alignée dès sa création (donc créée
+     **après** le joueur/kart, avec son yaw de spawn passé en option), pas seulement lors du
+     premier `update()` — sinon le tout premier calcul de mouvement (avant que `freezeYaw` ne
+     verrouille l'état) lit un yaw caméra par défaut non aligné, ce qui biaisait durablement le cap
+     final de chaque direction (vérifié : sans ce fix, forward/backward n'étaient pas à exactement
+     180° l'un de l'autre, ni left/right à exactement 90° de forward).
+  **Méthode utilisée pour diagnostiquer et vérifier ce genre de bug sans navigateur** : un script
+  Node qui importe directement les classes du jeu (`Player`, `ThirdPersonCamera`, `Kart`,
+  `Circuit`, etc. — elles n'ont aucune dépendance WebGL/DOM réelle, seul `window` doit être stubbé)
+  et simule plusieurs secondes/minutes de jeu avec des entrées synthétiques, en loggant
+  positions/yaw/vitesse frame par frame. Beaucoup plus fiable qu'une relecture du code pour ce
+  type de bug dynamique (boucle de rétroaction, résonance) — à privilégier avant de conclure qu'un
+  problème de contrôles est corrigé. Ce contrôle précis (mapping clavier des 3 modes + absence de
+  résonance) est maintenant un script **permanent** plutôt qu'un jetable à réécrire à chaque fois :
+  `npm run test:input` (`scripts/verify-input.mjs`) — voir "Procédure de test". Pour un futur bug
+  de mouvement/physique/IA différent de celui-ci, continuer à écrire un script jetable ad hoc
+  (supprimé une fois le diagnostic terminé, voir `.claude/skills/testing/`) plutôt que d'alourdir
+  ce script permanent avec des vérifications hors-sujet.
+- **Un rebind persisté en `localStorage` peut figer un mapping incorrect indéfiniment, même après
+  correction du code** : `KeyBindingsStore.rebind()` réécrit et sauvegarde tout l'objet
+  `bindings` (pas seulement la touche modifiée), et `_load()` fait toujours passer les données
+  sauvegardées avant les presets par défaut. Un joueur ayant sauvegardé des réglages à une époque
+  où le mapping ou le calcul du mouvement était encore incorrect resterait donc bloqué dessus pour
+  toujours, y compris après une correction du code — un bug "données", invisible à la relecture de
+  code, mais capable de reproduire à l'identique un symptôme comme "Z/S inversés" sur du code par
+  ailleurs vérifié correct (trouvé lors de l'audit qui a introduit `scripts/verify-input.mjs` :
+  toutes les vérifications automatisées passaient, ce qui a orienté le diagnostic vers les données
+  persistées plutôt que vers la logique). D'où `STORAGE_KEY` versionnée dans `KeyBindings.js`
+  (`retro-adventure-controls-v2` au moment d'écrire ceci) : **incrémenter ce suffixe** à chaque
+  changement du pipeline d'input susceptible de rendre d'anciennes données incorrectes (nouveau
+  preset par défaut, correction d'un calcul de mouvement...), pour que chaque joueur reparte une
+  fois sur des valeurs vérifiées, sans devoir gérer de migration fine champ par champ.
+- **Aucune géométrie/matériau Three.js n'était jamais libéré à la fin d'un mode** (trouvé lors du
+  même audit) : chaque mode reconstruit entièrement sa scène à chaque lancement/relance (voir
+  "Architecture multi-mode"), mais `AdventureMode.dispose()`/`KartingMode.dispose()`/
+  `SuperHeroMode.dispose()` ne faisaient que `scene.remove(mesh)` sur quelques entités ponctuelles
+  — jamais `geometry.dispose()`/`material.dispose()`. `scene.remove()` détache l'objet du graphe de
+  scène mais **ne libère pas les ressources GPU** sous-jacentes (voir "Points importants
+  Three.js") : chaque RECOMMENCER ou aller-retour menu↔mode accumulait donc indéfiniment des
+  ressources GPU jamais libérées. Corrigé par `disposeObject3D()` (`SceneSetup.js`), appelé dans
+  les trois `dispose()` de mode — voir "Points importants Three.js" pour le détail et le piège des
+  sous-systèmes qui détachent déjà leurs propres meshes.
+- **Bug distinct trouvé juste après le bug Z/S, même famille mais pas la même cause : Q/D
+  (gauche/droite) inversés dans les 3 modes.** Contrairement au bug Z/S (résonance
+  caméra/joueur), celui-ci est une pure erreur de signe, cohérente en interne (donc invisible
+  à un test qui ne vérifie que "gauche et droite sont bien à 90° de part et d'autre d'avancer",
+  comme le faisait `verify-input.mjs` avant cet incident — ce genre de test passe même si
+  TOUT est inversé, du moment que c'est inversé de façon cohérente). **Cause racine** : la
+  convention de cap du projet, `forward(yaw) = (sin(yaw), 0, cos(yaw))` (utilisée par
+  `Player.js`, `Kart.js`, `Hero.js`, `ThirdPersonCamera.js`), implique que tourner vers la
+  DROITE écran correspond à une **diminution** du yaw, pas une augmentation — vérifié en
+  calculant la vraie "droite écran" d'une caméra Three.js après `lookAt()`
+  (`new THREE.Vector3(1,0,0).transformDirection(camera.matrixWorld)`) et en comparant au
+  déplacement réel. Les 3 endroits qui convertissent l'action `moveLeft`/`moveRight` en
+  variation de cap avaient tous fait l'hypothèse inverse (augmentation), de façon cohérente
+  entre eux (d'où le test relatif qui passait) mais incohérente avec le rendu réel : `moveAngle`
+  dans `Player.js` (`Math.atan2`), `steerInput` dans `KartingMode.js`, `steer` dans
+  `SuperHeroMode.js`. **Corrigé à la source de chaque conversion action -> angle** (pas un
+  swap de touches) : `Math.atan2(-mx, my)` dans `Player.js`, et
+  `steerInput = (moveLeft?1:0) - (moveRight?1:0)` (au lieu de `moveRight - moveLeft`) dans
+  `KartingMode.js`/`SuperHeroMode.js` — en flippant le signe **à la construction de
+  `steerInput`/`steer`**, pas dans `Kart.js`/`Hero.js` eux-mêmes, pour que tous les effets
+  visuels dérivés de ce même signe (lean de drift, glissement latéral, angle des roues,
+  roulis du héros) restent cohérents entre eux plutôt que de se retrouver désynchronisés du
+  virage réel. **Règle pour tout futur mode/mécanique qui tourne un personnage/véhicule** :
+  ne jamais valider un correctif gauche/droite avec seulement une vérification d'angles
+  relatifs — toujours vérifier la direction ABSOLUE contre la vraie matrice caméra Three.js
+  (`camera.matrixWorld` après un `lookAt()` réel), sans quoi un miroir global cohérent en
+  interne passe inaperçu. `scripts/verify-input.mjs` fait maintenant les deux (partie E) —
+  voir "Procédure de test".
+- La détection automatique du layout (`detectLayout()` dans `KeyBindings.js`) utilise la Keyboard
+  API (`navigator.keyboard.getLayoutMap`), disponible seulement sur certains navigateurs
+  (Chrome/Edge) et en contexte sécurisé. Si indisponible, on ne devine pas : le preset reste
+  QWERTY par défaut (labels), le joueur peut corriger via OPTIONS → CONTRÔLES.
+- `findGroundY` (aventure) ignore les plateformes dont le sommet est plus haut que
+  `currentY + tolerance` (0.35) : un saut qui passe "sous" une plateforme plus haute ne s'y
+  accroche pas, c'est voulu.
+- La plateforme qui tombe (`fallingPlatforms`) se réinitialise automatiquement après ~3.5s pour
+  permettre de réessayer sans recharger le niveau.
+- `Kart.boostTargetSpeed` n'est jamais remis à zéro entre deux boosts : le plafond de vitesse ne
+  doit prendre `boostTargetSpeed` en compte que si `boostTimer > 0` (sinon la dernière valeur de
+  boost devient un plafond permanent). Voir le commentaire dans `Kart.update`.
+- `KartingMode`/`AdventureMode` sont recréés entièrement à chaque lancement/relance (pas de reset
+  en place) : toujours appeler `dispose()` sur l'instance précédente avant d'en créer une nouvelle
+  (fait par `main.js`), sous peine de listeners caméra dupliqués.
+- **Un mode entièrement fonctionnel peut être invisible pour le joueur si `main.js` n'est pas
+  câblé jusqu'au bout** : `FPSMode`/`FPSHUD`/`FPSLevel`/`Weapons`/`Enemies` ont existé complets et
+  corrects (build + `npm run test:input` passaient déjà, niveau vérifié par simulation headless de
+  traversée complète) alors que `main.js` les important sans jamais les utiliser — pas de
+  `App.FPS`, pas de `startFPS()`, pas de branche dans `hideAllScreens()`/`animate()`/
+  `togglePause()`/`resumeFromPause()`/l'écouteur Échap, bouton `#btn-mode-fps` non écouté. Le jeu
+  compilait et se lançait normalement (menu, 3 autres modes) sans aucune erreur visible — rien
+  dans les autres vérifications ne pouvait révéler ce trou. Trouvé en comparant, fichier par
+  fichier, l'interface attendue de `main.js` (voir "Architecture multi-mode", liste des points à
+  câbler) à ce qui y était réellement présent, pas en relisant `FPSMode.js` lui-même (qui était
+  déjà correct). **Règle** : après avoir fini la classe d'un nouveau mode, vérifier explicitement
+  chacun des points listés dans "Architecture multi-mode" ("Ajouter un mode supplémentaire") plutôt
+  que de considérer le mode "terminé" dès que sa propre classe compile et se comporte bien en
+  isolation.
+- **Le bouton RETOUR du menu CONTRÔLES pouvait être présent dans le DOM, câblé côté JS et
+  pourtant invisible/inatteignable pour le joueur** : `.screen` centre son contenu verticalement
+  sans défilement (`overflow: hidden` sur `html`/`body`, pas de `overflow-y` propre à l'écran). Le
+  menu CONTRÔLES liste une ligne par action de `ACTIONS` (`KeyBindings.js`) — passé de 9 à 14 avec
+  l'ajout des actions FPS (`secondaryFire`, `weaponSlot1-3`) — et ce contenu dépasse la hauteur du
+  viewport sur un écran courant : le titre en haut ET les boutons RESTAURER/RETOUR en bas se
+  retrouvaient coupés symétriquement par le centrage, sans aucune erreur JS ni régression
+  fonctionnelle (le clic aurait marché si on avait pu l'atteindre). Corrigé en rendant
+  spécifiquement `#screen-controls` défilable et aligné en haut (`overflow-y: auto`,
+  `justify-content: flex-start`) plutôt qu'en modifiant `.screen` globalement (les autres écrans
+  sont assez courts pour ne jamais être concernés). **Règle** : tout écran dont le contenu peut
+  grandir avec le nombre d'actions/entités (ici `ACTIONS`) doit être défilable dès sa création,
+  pas seulement quand un débordement visible est signalé — la coupure symétrique du centrage vertical
+  la rend facile à manquer en la testant seulement avec peu de contenu.
+- **Détecter une transition d'état par comparaison avant/après DANS la méthode qui lit cet état
+  ne marche que si rien d'autre n'a déjà changé cet état plus tôt dans le même frame** :
+  `FPSMode._updateBoss` comparait `boss.alive` avant/après son propre appel à `boss.update()` pour
+  détecter la mort du boss — ça ne se déclenchait jamais, parce que `_updateWeapons()` (appelée
+  plus tôt dans `update()`) tue déjà le boss de façon synchrone. Corrigé en déplaçant la détection
+  à l'endroit où la transition est réellement observée (`_damageEnemy()`) — voir "Vue et tir
+  (FPS)", section Boss, pour le détail. Trouvé par un test headless qui tuait le boss puis
+  vérifiait `stats.bossKilled`/le score final plutôt qu'à la relecture de code (le bug est
+  invisible tant qu'on ne trace pas l'ordre d'exécution réel des méthodes dans `update()`).
+- **Deux `window.addEventListener('keydown', ...)` sur la même cible ne peuvent pas se protéger
+  l'un l'autre via `stopPropagation()`** si l'un est enregistré bien après l'autre (ex. un overlay
+  créé dynamiquement, comme la saisie de pseudo du leaderboard, face à l'écouteur Échap de
+  `main.js` enregistré au chargement) : l'ordre d'exécution suit l'ordre d'enregistrement, donc le
+  listener le plus ancien s'exécute AVANT que le plus récent n'ait pu appeler
+  `stopImmediatePropagation()`. Corrigé par un drapeau explicite vérifié en tête du listener le
+  plus ancien (`leaderboardUI.isActive`) plutôt que de compter sur l'ordre d'enregistrement — voir
+  "Score et leaderboard arcade" pour le détail. Règle pour tout futur overlay clavier créé
+  dynamiquement par-dessus un écran existant : préférer un drapeau explicite à
+  `stopPropagation()`/`stopImmediatePropagation()` dès que les deux listeners ne sont pas
+  enregistrés au même moment.

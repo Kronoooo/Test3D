@@ -1,0 +1,303 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Retro Adventure</title>
+  <link rel="stylesheet" href="/src/style.css" />
+</head>
+<body>
+  <div id="app">
+    <canvas id="game-canvas"></canvas>
+
+    <!-- Menu principal -->
+    <div id="screen-menu" class="screen">
+      <h1 class="title-glow">RETRO ADVENTURE</h1>
+      <p class="subtitle">Quatre jeux rétro low-poly en un : plateforme, karting, super-héros &amp; FPS</p>
+      <div class="menu-buttons">
+        <button id="btn-mode-adventure">AVENTURE</button>
+        <button id="btn-mode-karting">KARTING</button>
+        <button id="btn-mode-superhero">SUPER HERO</button>
+        <button id="btn-mode-fps">FPS</button>
+        <button id="btn-leaderboard" class="btn-secondary">LEADERBOARD</button>
+        <button id="btn-options" class="btn-secondary">OPTIONS</button>
+      </div>
+      <p class="controls-hint" id="controls-hint-text">
+        Déplacement — Saut — Courir — Attaque : configurables dans OPTIONS → CONTRÔLES
+      </p>
+    </div>
+
+    <!-- Ecran Options -->
+    <div id="screen-options" class="screen hidden">
+      <h1 class="title-glow options-title">OPTIONS</h1>
+      <div class="options-menu">
+        <button id="btn-open-controls">CONTRÔLES</button>
+        <button id="btn-open-audio">AUDIO</button>
+        <button id="btn-options-back" class="btn-secondary">← RETOUR</button>
+      </div>
+    </div>
+
+    <!-- Ecran Options -> Audio -->
+    <div id="screen-audio" class="screen hidden">
+      <h1 class="title-glow options-title">AUDIO</h1>
+      <div class="audio-rows">
+        <div class="audio-row">
+          <span class="audio-row-label">Musique</span>
+          <input type="range" id="audio-music-volume" min="0" max="100" value="70" />
+          <span id="audio-music-value" class="audio-row-value">70%</span>
+        </div>
+        <div class="audio-row">
+          <span class="audio-row-label">Effets</span>
+          <input type="range" id="audio-sfx-volume" min="0" max="100" value="100" />
+          <span id="audio-sfx-value" class="audio-row-value">100%</span>
+        </div>
+      </div>
+      <div class="options-menu">
+        <button id="btn-audio-back" class="btn-secondary">← RETOUR</button>
+      </div>
+    </div>
+
+    <!-- Ecran Contrôles (rebinding) -->
+    <div id="screen-controls" class="screen hidden">
+      <h1 class="title-glow options-title">CONTRÔLES</h1>
+
+      <div class="layout-select">
+        <span class="layout-select-label">Disposition :</span>
+        <button id="btn-layout-qwerty" class="btn-layout">QWERTY</button>
+        <button id="btn-layout-azerty" class="btn-layout">AZERTY</button>
+      </div>
+
+      <div id="controls-rows" class="controls-rows"></div>
+
+      <p id="controls-conflict-msg" class="controls-conflict hidden"></p>
+
+      <div class="options-menu">
+        <button id="btn-controls-reset" class="btn-secondary">RESTAURER PAR DÉFAUT</button>
+        <button id="btn-controls-back" class="btn-secondary">← RETOUR</button>
+      </div>
+
+      <p class="controls-hint">Manette : Croix/A = saut/drift, R1/RB = courir, Carré/X = attaque</p>
+    </div>
+
+    <!-- Overlay "Appuyez sur une touche..." pendant le rebinding -->
+    <div id="rebind-overlay" class="rebind-overlay hidden">
+      <p>Appuyez sur une touche...</p>
+      <p class="rebind-hint">(Échap pour annuler)</p>
+    </div>
+
+    <!-- Indicateur global "maintenir R pour recommencer" — commun aux 3 modes, géré
+         directement par main.js (pas de logique de jeu ici, voir CLAUDE.md). -->
+    <div id="restart-hold-indicator" class="hidden">
+      <span>MAINTENIR <kbd id="restart-hold-key">R</kbd> POUR RECOMMENCER</span>
+      <div class="restart-hold-track"><div id="restart-hold-bar"></div></div>
+    </div>
+
+    <!-- HUD mode Aventure -->
+    <div id="hud" class="hidden">
+      <div class="hud-top-left">
+        <div id="hud-lives">VIES: ❤❤❤</div>
+        <div id="hud-gems">💎 <span id="gem-count">0</span> / <span id="gem-total">0</span></div>
+      </div>
+      <div class="hud-top-right">
+        <div id="hud-checkpoint">Checkpoint: Départ</div>
+      </div>
+      <div id="hud-message" class="hidden"></div>
+    </div>
+
+    <!-- Ecran Game Over (aventure) -->
+    <div id="screen-gameover" class="screen hidden">
+      <h1 class="title-glow gameover">GAME OVER</h1>
+      <p id="gameover-stats"></p>
+      <div class="options-menu">
+        <button id="btn-retry">RÉESSAYER</button>
+        <button id="btn-gameover-leaderboard" class="btn-secondary">LEADERBOARD</button>
+        <button id="btn-gameover-menu" class="btn-secondary">MENU PRINCIPAL</button>
+      </div>
+    </div>
+
+    <!-- Ecran Victoire (aventure) -->
+    <div id="screen-victory" class="screen hidden">
+      <h1 class="title-glow victory">VICTOIRE !</h1>
+      <p id="victory-stats"></p>
+      <div class="options-menu">
+        <button id="btn-victory-leaderboard" class="btn-secondary">LEADERBOARD</button>
+        <button id="btn-menu">MENU PRINCIPAL</button>
+      </div>
+    </div>
+
+    <!-- HUD mode Karting -->
+    <div id="karting-hud" class="hidden">
+      <div class="kart-hud-top-left">
+        <div id="kart-lap">TOUR 1/3</div>
+        <div id="kart-position">POSITION 1/4</div>
+      </div>
+      <div class="kart-hud-top-right">
+        <div id="kart-time">00:00.00</div>
+        <div id="kart-best">Meilleur tour : —</div>
+      </div>
+      <div id="kart-offtrack" class="hidden">HORS PISTE</div>
+      <div id="kart-powerup" class="hidden">OBJET : <span id="kart-powerup-name">—</span></div>
+      <div id="kart-countdown" class="hidden">3</div>
+    </div>
+
+    <!-- Ecran résultats (karting) -->
+    <div id="screen-race-results" class="screen hidden">
+      <h1 class="title-glow victory">COURSE TERMINÉE</h1>
+      <p id="race-results-score" class="subtitle"></p>
+      <div id="race-results-list" class="race-results-list"></div>
+      <div class="options-menu">
+        <button id="btn-race-retry">REJOUER</button>
+        <button id="btn-race-leaderboard" class="btn-secondary">LEADERBOARD</button>
+        <button id="btn-race-menu" class="btn-secondary">MENU PRINCIPAL</button>
+      </div>
+    </div>
+
+    <!-- Pause (Echap), commune aux trois modes -->
+    <div id="screen-pause" class="screen hidden">
+      <h1 class="title-glow options-title">PAUSE</h1>
+      <div class="menu-buttons">
+        <button id="btn-pause-resume">CONTINUER</button>
+        <button id="btn-pause-restart" class="btn-secondary">RECOMMENCER</button>
+        <button id="btn-pause-options" class="btn-secondary">OPTIONS</button>
+        <button id="btn-pause-menu" class="btn-secondary">RETOUR AU MENU</button>
+      </div>
+    </div>
+
+    <!-- HUD mode Super-héros -->
+    <div id="hero-hud" class="hidden">
+      <div class="hero-hud-top-left">
+        <div id="hero-mission">MISSION</div>
+        <div id="hero-objective" class="hidden">ANNEAUX 0 / 10</div>
+      </div>
+      <div class="hero-hud-top-right">
+        <div id="hero-timer">01:15</div>
+        <div id="hero-speed">0 km/h</div>
+        <div id="hero-boost" class="hidden">BOOST</div>
+      </div>
+    </div>
+
+    <!-- Ecran échec de mission (super-héros) -->
+    <div id="screen-hero-failed" class="screen hidden">
+      <h1 class="title-glow gameover">TEMPS ÉCOULÉ</h1>
+      <p class="subtitle">La mission n'a pas été terminée à temps.</p>
+      <div class="options-menu">
+        <button id="btn-hero-retry">RÉESSAYER</button>
+        <button id="btn-hero-failed-leaderboard" class="btn-secondary">LEADERBOARD</button>
+        <button id="btn-hero-menu" class="btn-secondary">MENU PRINCIPAL</button>
+      </div>
+    </div>
+
+    <!-- Ecran victoire (super-héros) -->
+    <div id="screen-hero-complete" class="screen hidden">
+      <h1 class="title-glow victory">VILLE SAUVÉE !</h1>
+      <p class="subtitle">Anneaux traversés et civil secouru avec succès.</p>
+      <p id="hero-complete-score" class="subtitle"></p>
+      <div class="options-menu">
+        <button id="btn-hero-replay">REJOUER</button>
+        <button id="btn-hero-complete-leaderboard" class="btn-secondary">LEADERBOARD</button>
+        <button id="btn-hero-complete-menu" class="btn-secondary">MENU PRINCIPAL</button>
+      </div>
+    </div>
+
+    <!-- HUD mode FPS -->
+    <div id="fps-hud" class="hidden">
+      <div id="fps-crosshair">+</div>
+      <div id="fps-keys" class="fps-keys"></div>
+      <div id="fps-message" class="hidden"></div>
+      <div id="fps-time-block">
+        <span class="fps-hud-label">TIME</span>
+        <span id="fps-time">00:00.00</span>
+      </div>
+      <div id="fps-boss-bar" class="hidden">
+        <div id="fps-boss-name">BOSS</div>
+        <div class="fps-boss-track"><div id="fps-boss-fill"></div></div>
+      </div>
+      <div class="fps-hud-bottom">
+        <div class="fps-hud-stat">
+          <span class="fps-hud-label">HP</span>
+          <span id="fps-health">100</span>
+        </div>
+        <div class="fps-hud-stat">
+          <span class="fps-hud-label">ARM</span>
+          <span id="fps-armor">0</span>
+        </div>
+        <div class="fps-hud-stat fps-hud-weapon">
+          <span id="fps-weapon-name">PISTOLET</span>
+          <span id="fps-ammo">48</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Ecran fin de partie (FPS - mort) -->
+    <div id="screen-fps-gameover" class="screen hidden">
+      <h1 class="title-glow gameover">ÉLIMINÉ</h1>
+      <p class="subtitle" id="fps-gameover-stats">Le complexe reste hostile.</p>
+      <div class="options-menu">
+        <button id="btn-fps-retry">RÉESSAYER</button>
+        <button id="btn-fps-gameover-leaderboard" class="btn-secondary">LEADERBOARD</button>
+        <button id="btn-fps-gameover-menu" class="btn-secondary">MENU PRINCIPAL</button>
+      </div>
+    </div>
+
+    <!-- Ecran victoire (FPS) -->
+    <div id="screen-fps-victory" class="screen hidden">
+      <h1 class="title-glow victory">ZONE SÉCURISÉE</h1>
+      <p class="subtitle">Le gardien est vaincu, vous avez atteint la sortie.</p>
+      <div class="run-stats">
+        <div class="run-stat">
+          <span class="run-stat-label">TIME</span>
+          <span class="run-stat-value" id="fps-victory-time">00:00.00</span>
+        </div>
+        <div class="run-stat">
+          <span class="run-stat-label">SCORE</span>
+          <span class="run-stat-value" id="fps-victory-score-value">0</span>
+        </div>
+      </div>
+      <div class="options-menu">
+        <button id="btn-fps-replay">REJOUER</button>
+        <button id="btn-fps-victory-leaderboard" class="btn-secondary">LEADERBOARD</button>
+        <button id="btn-fps-victory-menu" class="btn-secondary">MENU PRINCIPAL</button>
+      </div>
+    </div>
+
+    <!-- Ecran Leaderboard : sélection du jeu -->
+    <div id="screen-leaderboard-select" class="screen hidden">
+      <h1 class="title-glow arcade-title">LEADERBOARD</h1>
+      <div class="menu-buttons">
+        <button id="btn-leaderboard-adventure">AVENTURE</button>
+        <button id="btn-leaderboard-karting">KARTING</button>
+        <button id="btn-leaderboard-superhero">SUPER-HÉROS</button>
+        <button id="btn-leaderboard-fps">FPS</button>
+        <button id="btn-leaderboard-select-back" class="btn-secondary">← RETOUR</button>
+      </div>
+    </div>
+
+    <!-- Ecran Leaderboard : classement d'un jeu -->
+    <div id="screen-leaderboard-list" class="screen hidden">
+      <h1 class="title-glow arcade-title" id="leaderboard-list-title">TOP 10</h1>
+      <div id="leaderboard-rows" class="leaderboard-rows"></div>
+      <div class="options-menu">
+        <button id="btn-leaderboard-list-back" class="btn-secondary">← RETOUR</button>
+      </div>
+    </div>
+
+    <!-- Overlay "NEW HIGH SCORE" : saisie du pseudo (3-6 caractères) -->
+    <div id="highscore-overlay" class="rebind-overlay hidden">
+      <div class="highscore-box">
+        <p class="highscore-title">NEW HIGH SCORE!</p>
+        <div id="highscore-time-row" class="highscore-time-row hidden">
+          <span class="run-stat-label">TIME</span>
+          <span class="highscore-time" id="highscore-time-value">00:00.00</span>
+        </div>
+        <span class="run-stat-label">SCORE</span>
+        <p class="highscore-score" id="highscore-score-value">0</p>
+        <p class="rebind-hint">ENTER YOUR NAME</p>
+        <div class="highscore-input" id="highscore-input">___</div>
+        <p class="rebind-hint highscore-small">A-Z 0-9 · ENTRÉE POUR VALIDER · RETOUR ARRIÈRE POUR EFFACER · ÉCHAP POUR ANNULER</p>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

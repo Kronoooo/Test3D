@@ -1,0 +1,944 @@
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+html, body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #000;
+  font-family: 'Courier New', monospace;
+  image-rendering: pixelated;
+}
+
+#app {
+  position: relative;
+  width: 100vw;
+  height: 100vh;
+}
+
+#game-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  image-rendering: pixelated;
+}
+
+.screen {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1.2rem;
+  background: radial-gradient(ellipse at center, #1a0a2e 0%, #05020a 100%);
+  color: #fff;
+  text-align: center;
+  z-index: 10;
+}
+
+.hidden {
+  display: none !important;
+}
+
+.title-glow {
+  font-size: 4rem;
+  letter-spacing: 0.3rem;
+  color: #ffd400;
+  text-shadow:
+    3px 3px 0 #ff2d55,
+    6px 6px 0 #2d7dff,
+    0 0 20px rgba(255, 212, 0, 0.6);
+  font-weight: bold;
+}
+
+.title-glow.gameover {
+  color: #ff2d55;
+  text-shadow: 3px 3px 0 #7a0018, 0 0 20px rgba(255, 45, 85, 0.7);
+}
+
+.title-glow.victory {
+  color: #4dffb8;
+  text-shadow: 3px 3px 0 #007a54, 0 0 20px rgba(77, 255, 184, 0.7);
+}
+
+.subtitle {
+  color: #b8a8ff;
+  font-size: 1rem;
+}
+
+button {
+  font-family: 'Courier New', monospace;
+  font-size: 1.5rem;
+  letter-spacing: 0.2rem;
+  padding: 0.8rem 2.5rem;
+  background: #ff2d55;
+  color: #fff;
+  border: 4px solid #fff;
+  cursor: pointer;
+  box-shadow: 6px 6px 0 #7a0018;
+  transition: transform 0.1s;
+}
+
+button:hover {
+  transform: translate(-2px, -2px);
+  box-shadow: 8px 8px 0 #7a0018;
+}
+
+button:active {
+  transform: translate(2px, 2px);
+  box-shadow: 2px 2px 0 #7a0018;
+}
+
+.controls-hint {
+  margin-top: 2rem;
+  font-size: 0.8rem;
+  color: #8878b8;
+  max-width: 32rem;
+}
+
+.title-buttons,
+.menu-buttons {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  align-items: stretch;
+  min-width: 16rem;
+}
+
+.menu-buttons button {
+  width: 100%;
+}
+
+.btn-secondary {
+  background: #2d7dff;
+  box-shadow: 6px 6px 0 #10306e;
+}
+
+.btn-secondary:hover {
+  box-shadow: 8px 8px 0 #10306e;
+}
+
+.options-title {
+  font-size: 2.6rem;
+}
+
+.options-menu {
+  display: flex;
+  gap: 1rem;
+  margin-top: 1rem;
+}
+
+.layout-select {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  margin-bottom: 0.5rem;
+}
+
+.layout-select-label {
+  color: #b8a8ff;
+}
+
+.btn-layout {
+  font-size: 1rem;
+  padding: 0.5rem 1.2rem;
+  background: #444066;
+  box-shadow: 4px 4px 0 #201d38;
+}
+
+.btn-layout.active {
+  background: #ffd400;
+  color: #201d38;
+  box-shadow: 4px 4px 0 #7a5c00;
+}
+
+.controls-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  min-width: 26rem;
+  max-width: 90vw;
+}
+
+.controls-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  background: rgba(255, 255, 255, 0.05);
+  border: 2px solid #3a3560;
+  padding: 0.5rem 1rem;
+}
+
+.controls-row-label {
+  font-size: 0.95rem;
+  color: #e5e0ff;
+}
+
+.controls-key-btn {
+  font-size: 0.95rem;
+  padding: 0.4rem 1rem;
+  min-width: 6rem;
+  background: #201d38;
+  border: 3px solid #ffd400;
+  box-shadow: none;
+  color: #ffd400;
+}
+
+.controls-key-btn:hover {
+  transform: none;
+  background: #322d55;
+}
+
+.controls-key-btn.listening {
+  background: #ff2d55;
+  color: #fff;
+  border-color: #fff;
+  animation: pulse 0.6s infinite alternate;
+}
+
+@keyframes pulse {
+  from { opacity: 1; }
+  to { opacity: 0.5; }
+}
+
+.controls-conflict {
+  color: #ffd400;
+  font-size: 0.85rem;
+  max-width: 28rem;
+  text-align: center;
+}
+
+/* Le menu CONTRÔLES liste une ligne par action (14 avec les actions FPS) : plus de
+   contenu que la hauteur de l'écran ne peut en montrer d'un coup. `.screen` centre
+   verticalement sans défilement par défaut, ce qui coupait aussi bien le titre en haut
+   que les boutons RESTAURER/RETOUR en bas (RETOUR restait bien dans le DOM et fonctionnel
+   au clic, mais invisible sans un moyen de défiler jusqu'à lui). On rend cet écran
+   spécifiquement défilable et aligné en haut plutôt que centré, sans toucher aux autres
+   écrans (plus courts, jamais concernés par ce débordement). */
+#screen-controls {
+  justify-content: flex-start;
+  overflow-y: auto;
+  padding: 2.5rem 1rem;
+}
+
+.rebind-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  background: rgba(0, 0, 0, 0.75);
+  color: #ffd400;
+  font-size: 1.6rem;
+  letter-spacing: 0.1rem;
+}
+
+.rebind-hint {
+  font-size: 0.9rem;
+  color: #b8a8ff;
+}
+
+/* --- Indicateur global "maintenir R pour recommencer" (3 modes, voir main.js) --- */
+#restart-hold-indicator {
+  position: absolute;
+  bottom: 3.4rem;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 15;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.35rem;
+  color: #ff5252;
+  background: rgba(0, 0, 0, 0.55);
+  border: 2px solid #ff5252;
+  padding: 0.4rem 1rem;
+  font-size: 0.95rem;
+  letter-spacing: 0.05rem;
+}
+
+#restart-hold-indicator kbd {
+  display: inline-block;
+  border: 1px solid #ff5252;
+  padding: 0 0.35rem;
+  margin: 0 0.15rem;
+  font-family: inherit;
+}
+
+.restart-hold-track {
+  width: 10rem;
+  height: 0.35rem;
+  background: rgba(255, 255, 255, 0.15);
+}
+
+#restart-hold-bar {
+  height: 100%;
+  width: 100%;
+  background: #ff5252;
+  transform: scaleX(0);
+  transform-origin: left;
+}
+
+/* --- HUD Karting --- */
+#karting-hud {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 5;
+  color: #fff;
+  text-shadow: 2px 2px 0 #000;
+  font-size: 1.1rem;
+}
+
+.kart-hud-top-left {
+  position: absolute;
+  top: 1rem;
+  left: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.kart-hud-top-right {
+  position: absolute;
+  top: 1rem;
+  right: 1rem;
+  text-align: right;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+#kart-lap {
+  color: #ffd400;
+  font-size: 1.3rem;
+}
+
+#kart-time {
+  font-variant-numeric: tabular-nums;
+  font-size: 1.3rem;
+}
+
+#kart-offtrack {
+  position: absolute;
+  top: 5rem;
+  left: 50%;
+  transform: translateX(-50%);
+  color: #ff5252;
+  font-size: 1rem;
+  background: rgba(0, 0, 0, 0.5);
+  padding: 0.2rem 0.8rem;
+}
+
+#kart-powerup {
+  position: absolute;
+  bottom: 1.5rem;
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgba(0, 0, 0, 0.55);
+  border: 2px solid #ffd400;
+  padding: 0.4rem 1rem;
+  color: #ffd400;
+}
+
+#kart-countdown {
+  position: absolute;
+  top: 40%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  font-size: 6rem;
+  color: #ffd400;
+  text-shadow: 4px 4px 0 #7a5c00;
+}
+
+.race-results-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  min-width: 24rem;
+  max-width: 90vw;
+}
+
+.race-result-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.5rem 1rem;
+  background: rgba(255, 255, 255, 0.06);
+  border: 2px solid #3a3560;
+}
+
+.race-result-row.is-player {
+  border-color: #ffd400;
+  background: rgba(255, 212, 0, 0.12);
+}
+
+/* --- Options Audio --- */
+.audio-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 1.2rem;
+  min-width: 22rem;
+  max-width: 90vw;
+  margin: 1rem 0;
+}
+
+.audio-row {
+  display: grid;
+  grid-template-columns: 6rem 1fr 3.5rem;
+  align-items: center;
+  gap: 1rem;
+}
+
+.audio-row-label {
+  color: #e5e0ff;
+}
+
+.audio-row-value {
+  text-align: right;
+  color: #ffd400;
+  font-variant-numeric: tabular-nums;
+}
+
+.audio-row input[type='range'] {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 0.5rem;
+  background: #3a3560;
+  border: 2px solid #201d38;
+  outline: none;
+  cursor: pointer;
+}
+
+.audio-row input[type='range']::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 1.1rem;
+  height: 1.1rem;
+  background: #ffd400;
+  border: 2px solid #7a5c00;
+  cursor: pointer;
+}
+
+.audio-row input[type='range']::-moz-range-thumb {
+  width: 1.1rem;
+  height: 1.1rem;
+  background: #ffd400;
+  border: 2px solid #7a5c00;
+  cursor: pointer;
+}
+
+#hud {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 5;
+  color: #fff;
+  font-size: 1.1rem;
+  text-shadow: 2px 2px 0 #000;
+}
+
+.hud-top-left {
+  position: absolute;
+  top: 1rem;
+  left: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.hud-top-right {
+  position: absolute;
+  top: 1rem;
+  right: 1rem;
+}
+
+#hud-lives {
+  color: #ff2d55;
+}
+
+#hud-message {
+  position: absolute;
+  top: 4rem;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 1.3rem;
+  color: #ffd400;
+  background: rgba(0, 0, 0, 0.5);
+  padding: 0.3rem 1rem;
+  border: 2px solid #ffd400;
+  animation: fadeOut 2s forwards;
+}
+
+@keyframes fadeOut {
+  0% { opacity: 1; }
+  70% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+/* --- Input Debug (F1) --- */
+#input-debug {
+  position: absolute;
+  bottom: 1rem;
+  left: 1rem;
+  z-index: 50;
+  background: rgba(0, 0, 0, 0.75);
+  border: 2px solid #4dd2ff;
+  padding: 0.6rem 0.8rem;
+  font-size: 0.8rem;
+  font-family: 'Courier New', monospace;
+  color: #8878b8;
+  min-width: 12rem;
+  pointer-events: none;
+}
+
+.input-debug-title {
+  color: #4dd2ff;
+  margin-bottom: 0.3rem;
+  letter-spacing: 0.05rem;
+}
+
+.input-debug-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.input-debug-state.on {
+  color: #4dffb8;
+}
+
+/* --- HUD Super-héros --- */
+#hero-hud {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 5;
+  color: #fff;
+  text-shadow: 2px 2px 0 #000;
+  font-size: 1.1rem;
+}
+
+.hero-hud-top-left {
+  position: absolute;
+  top: 1rem;
+  left: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.hero-hud-top-right {
+  position: absolute;
+  top: 1rem;
+  right: 1rem;
+  text-align: right;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+#hero-mission {
+  color: #ffd400;
+  font-size: 1.2rem;
+}
+
+#hero-objective {
+  color: #4dd2ff;
+}
+
+#hero-timer {
+  font-size: 1.4rem;
+  font-variant-numeric: tabular-nums;
+}
+
+#hero-boost {
+  color: #ff7a1a;
+  font-size: 1.1rem;
+  animation: pulse 0.4s infinite alternate;
+}
+
+/* --- HUD FPS --- */
+#fps-hud {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 5;
+  color: #e8e2f0;
+  text-shadow: 2px 2px 0 #000;
+  font-size: 1.1rem;
+}
+
+#fps-crosshair {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  font-size: 1.4rem;
+  font-weight: bold;
+  color: #e8e2f0;
+  text-shadow: 1px 1px 0 #000, -1px -1px 0 #000;
+}
+
+#fps-crosshair.fps-crosshair-hit {
+  color: #ff4040;
+}
+
+#fps-crosshair.fps-crosshair-empty {
+  color: #666;
+}
+
+.fps-hud-bottom {
+  position: absolute;
+  bottom: 1.2rem;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 1.4rem;
+  background: rgba(10, 8, 16, 0.6);
+  border: 2px solid #4a3a5a;
+  padding: 0.5rem 1.2rem;
+}
+
+.fps-hud-stat {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 3.5rem;
+}
+
+.fps-hud-label {
+  font-size: 0.7rem;
+  color: #a090b8;
+  letter-spacing: 0.1rem;
+}
+
+.fps-hud-stat span:last-child {
+  font-size: 1.5rem;
+  font-variant-numeric: tabular-nums;
+  color: #ff5050;
+}
+
+.fps-hud-stat:nth-child(2) span:last-child {
+  color: #4090ff;
+}
+
+.fps-hud-weapon span:last-child {
+  color: #ffd400;
+}
+
+.fps-hud-stat .fps-stat-low {
+  color: #ff1010;
+  animation: pulse 0.3s infinite alternate;
+}
+
+.fps-keys {
+  position: absolute;
+  bottom: 1.2rem;
+  right: 1.2rem;
+  display: flex;
+  gap: 0.4rem;
+}
+
+/* --- Chronomètre (speedrun) --- */
+#fps-time-block {
+  position: absolute;
+  top: 1.2rem;
+  left: 1.2rem;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  background: rgba(10, 8, 16, 0.6);
+  border: 2px solid #4a3a5a;
+  padding: 0.3rem 0.9rem;
+}
+
+#fps-time {
+  font-size: 1.3rem;
+  font-variant-numeric: tabular-nums;
+  color: #4dd2ff;
+}
+
+.fps-key-icon {
+  width: 1.1rem;
+  height: 1.1rem;
+  border: 2px solid #e8e2f0;
+  display: inline-block;
+  transform: rotate(45deg);
+}
+
+/* --- Barre de vie du boss (mode FPS) --- */
+#fps-boss-bar {
+  position: absolute;
+  top: 1.2rem;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.3rem;
+  width: 28rem;
+  max-width: 80vw;
+}
+
+#fps-boss-name {
+  font-size: 1rem;
+  letter-spacing: 0.2rem;
+  color: #ff6040;
+}
+
+.fps-boss-track {
+  width: 100%;
+  height: 0.9rem;
+  background: rgba(0, 0, 0, 0.55);
+  border: 2px solid #ff6040;
+}
+
+#fps-boss-fill {
+  height: 100%;
+  width: 100%;
+  background: #ff4020;
+  transform-origin: left;
+  transition: transform 0.15s linear;
+}
+
+#fps-boss-fill.fps-boss-fill-low {
+  background: #ff1010;
+  animation: pulse 0.3s infinite alternate;
+}
+
+/* --- Leaderboard arcade --- */
+.arcade-title {
+  font-size: 3.2rem;
+}
+
+#screen-leaderboard-select,
+#screen-leaderboard-list {
+  position: relative;
+  overflow: hidden;
+}
+
+/* Effet CRT léger (scanlines + micro-scintillement) sur les écrans leaderboard uniquement —
+   volontairement discret pour ne pas nuire à la lisibilité des scores, voir CLAUDE.md. */
+#screen-leaderboard-select::before,
+#screen-leaderboard-list::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: repeating-linear-gradient(
+    to bottom,
+    rgba(255, 255, 255, 0.05) 0px,
+    rgba(255, 255, 255, 0.05) 1px,
+    transparent 1px,
+    transparent 3px
+  );
+  animation: crtFlicker 6s infinite steps(60);
+}
+
+@keyframes crtFlicker {
+  0%, 96%, 100% { opacity: 0.7; }
+  97% { opacity: 0.3; }
+  98% { opacity: 0.9; }
+}
+
+/* Le nombre de lignes dépend du nombre de scores enregistrés (jusqu'à 10) : défilable dès
+   le départ plutôt que d'attendre un débordement constaté — même précaution que
+   #screen-controls, voir CLAUDE.md "Pièges connus". */
+#screen-leaderboard-list {
+  justify-content: flex-start;
+  overflow-y: auto;
+  padding: 2.5rem 1rem;
+}
+
+.leaderboard-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  min-width: 30rem;
+  max-width: 90vw;
+}
+
+.leaderboard-row {
+  display: grid;
+  grid-template-columns: 2.4rem 1fr 6rem 6rem;
+  gap: 1rem;
+  padding: 0.5rem 1rem;
+  background: rgba(255, 255, 255, 0.05);
+  border: 2px solid #3a3560;
+  font-size: 1.1rem;
+  letter-spacing: 0.05rem;
+}
+
+.leaderboard-row.leaderboard-header {
+  background: none;
+  border: none;
+  padding: 0 1rem;
+  font-size: 0.8rem;
+  color: #8878b8;
+  letter-spacing: 0.1rem;
+}
+
+.leaderboard-row.leaderboard-header span:last-child,
+.leaderboard-row.leaderboard-header span:nth-child(3) {
+  text-align: right;
+}
+
+.leaderboard-row.is-first {
+  border-color: #ffd400;
+  background: rgba(255, 212, 0, 0.12);
+  color: #ffd400;
+}
+
+.leaderboard-rank {
+  text-align: left;
+  color: #b8a8ff;
+}
+
+.leaderboard-row.is-first .leaderboard-rank {
+  color: #ffd400;
+}
+
+.leaderboard-name {
+  text-align: left;
+}
+
+.leaderboard-time {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: #4dd2ff;
+}
+
+.leaderboard-row.is-first .leaderboard-time {
+  color: #ffd400;
+}
+
+.leaderboard-score {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.leaderboard-empty {
+  color: #8878b8;
+  padding: 1.5rem 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.leaderboard-empty p {
+  font-size: 1.2rem;
+  letter-spacing: 0.1rem;
+}
+
+.leaderboard-empty-sub {
+  font-size: 0.9rem !important;
+  color: #ffd400;
+}
+
+/* --- Overlay "NEW HIGH SCORE" (saisie du pseudo) --- */
+.highscore-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.6rem;
+  border: 3px solid #ffd400;
+  padding: 2rem 3rem;
+  background: rgba(10, 8, 16, 0.92);
+}
+
+.highscore-title {
+  font-size: 1.6rem;
+  letter-spacing: 0.15rem;
+  color: #ffd400;
+  animation: pulse 0.5s infinite alternate;
+}
+
+.highscore-score {
+  font-size: 2.6rem;
+  color: #4dffb8;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 2px 2px 0 #007a54;
+}
+
+.highscore-time-row {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.1rem;
+}
+
+.highscore-time {
+  font-size: 1.6rem;
+  color: #4dd2ff;
+  font-variant-numeric: tabular-nums;
+}
+
+/* --- Bloc TIME/SCORE empilé façon borne d'arcade (écran de fin de partie) --- */
+.run-stats {
+  display: flex;
+  gap: 2.5rem;
+  margin: 0.5rem 0;
+}
+
+.run-stat {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.2rem;
+}
+
+.run-stat-label {
+  font-size: 0.85rem;
+  letter-spacing: 0.15rem;
+  color: #8878b8;
+}
+
+.run-stat-value {
+  font-size: 1.8rem;
+  color: #ffd400;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 2px 2px 0 #7a5c00;
+}
+
+.highscore-input {
+  font-size: 2.2rem;
+  letter-spacing: 0.6rem;
+  color: #fff;
+  background: #201d38;
+  border: 3px solid #ffd400;
+  padding: 0.4rem 1.2rem;
+  min-width: 8rem;
+}
+
+.highscore-input.highscore-input-ready {
+  border-color: #4dffb8;
+  color: #4dffb8;
+}
+
+.highscore-small {
+  font-size: 0.7rem;
+  max-width: 24rem;
+}
+
+#fps-message {
+  position: absolute;
+  top: 4rem;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 1.2rem;
+  color: #ffd400;
+  background: rgba(10, 8, 16, 0.7);
+  padding: 0.3rem 1rem;
+  border: 2px solid #ffd400;
+  animation: fadeOut 1.6s forwards;
+}

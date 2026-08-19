@@ -1,0 +1,67 @@
+# Assets externes
+
+## Résumé
+
+**Aucun asset binaire externe n'est utilisé dans ce projet** — ni modèle 3D, ni texture, ni
+fichier audio/musique. Tout le contenu (géométrie, matériaux, sons, musique) est **généré par
+code**, à l'exécution, dans le navigateur.
+
+C'est un choix délibéré, pas une simplification temporaire :
+
+- **Aucun risque de droits d'auteur.** Le jeu s'inspire librement, dans son gameplay et son
+  ambiance, de platformers/karting 3D des années PS1 (dont Crash Bandicoot / Crash Team Racing en
+  référence de qualité), de jeux de vol de super-héros N64 (dont Superman 64 en référence de
+  gameplay/ambiance) et de FPS des années 90 (Quake / Doom / Quake II en référence de gameplay/
+  ambiance), sans jamais en reprendre un élément protégé : pas de modèle, pas de texture, pas de
+  niveau/ville, pas de musique, pas de nom d'arme/ennemi extraits d'un jeu commercial. Le héros, la
+  ville, les missions du mode super-héros et le niveau/les armes/ennemis du mode FPS sont une
+  création originale.
+- **Dépôt léger et portable** : pas de fichiers binaires volumineux à héberger/versionner, pas de
+  temps de chargement réseau, fonctionne à l'identique hors-ligne une fois servi.
+- **Cohérent avec la direction artistique** : la géométrie procédurale low-poly (primitives
+  Three.js, `flatShading`) et l'audio synthétique (WebAudio) produisent naturellement le rendu
+  "PS1 / rétro" recherché, sans avoir besoin d'assets externes pour l'obtenir.
+
+Voir `docs/architecture.md` pour le raisonnement complet, et `CLAUDE.md` (section "Règles
+concernant les assets") pour la procédure à suivre si un vrai asset externe devenait nécessaire un
+jour (licence CC0/domaine public/redistribution explicitement autorisée uniquement).
+
+## Détail par catégorie
+
+| Catégorie | Origine | Fichier(s) |
+|---|---|---|
+| Personnage, ennemis | Primitives Three.js assemblées en code (Box, Icosahedron...) | `src/game/Player.js`, `src/game/Enemies.js` |
+| Kart, décor de circuit | Primitives Three.js + `InstancedMesh` pour les éléments répétés | `src/modes/karting/Kart.js`, `Circuit.js` |
+| Végétation / props (herbe, fleurs, champignons, panneaux, tonneaux, cascade) | Primitives Three.js, réutilisées entre les deux modes | `src/game/Vegetation.js` |
+| Niveau aventure | Géométrie codée en dur (boîtes, formes simples) | `src/game/Level.js` |
+| Héros volant, ville (immeubles, rues, lampadaires, voitures, parc, ciel/nuages) | Primitives Three.js + `InstancedMesh` pour les éléments répétés (lampadaires, voitures) | `src/modes/superhero/Hero.js`, `City.js` |
+| Niveau FPS, armes, ennemis, boss | Primitives Three.js assemblées en code (Box, Cylinder, Cone, Icosahedron...) | `src/modes/fps/FPSLevel.js`, `Weapons.js`, `Enemies.js`, `Boss.js` |
+| Texture "blocky" des murs/sols du FPS | `THREE.CanvasTexture` dessinée par code (petit canvas, `NearestFilter`), pas de fichier image | `src/modes/fps/FPSLevel.js` (`blockyTexture()`) |
+| Signalétique de danger FPS (panneau, rayures) | `THREE.CanvasTexture` dessinée par code, pas de fichier image | `src/modes/fps/FPSLevel.js` (`warningSignTexture()`, `hazardStripeTexture()`) |
+| Musique (house piano) | Synthèse WebAudio en temps réel (oscillateurs + bruit filtré), pas de fichier audio | `src/audio/MusicEngine.js` |
+| Effets sonores (saut, collecte, attaque, menu, course...) | Synthèse WebAudio (oscillateurs/bruit), générés à l'appel | `src/audio/AudioManager.js` |
+
+## Musique procédurale : pourquoi pas un fichier audio téléchargé
+
+Une bibliothèque libre (CC0/domaine public) de "house piano" énergique et cohérente avec
+l'esthétique du jeu, prête à boucler proprement sur deux variantes (calme/exploration et
+intense/course), n'a pas été trouvée avec une licence suffisamment claire pour être documentée
+avec confiance ici. Plutôt que d'intégrer un fichier dont la licence serait incertaine,
+`MusicEngine.js` génère la musique **en direct** (kick 4 temps, clap, hi-hats, basse, arpèges de
+piano en accords) : deux presets (BPM et intensité différents pour aventure/karting), et surtout
+**aucune coupure de boucle possible** puisque rien n'est lu depuis un fichier borné — la musique
+est composée note par note en continu tant que le mode tourne.
+
+## Si un asset externe est ajouté un jour
+
+1. Vérifier explicitement la licence (CC0, domaine public, ou CC-BY/CC-BY-SA avec attribution
+   compatible) — jamais un asset dont la licence interdit la redistribution ou l'usage commercial
+   si ce projet venait à être distribué.
+2. Placer le fichier dans `public/`.
+3. Ajouter une ligne dans le tableau ci-dessous avec **toutes** les colonnes renseignées.
+4. Mettre à jour `CLAUDE.md` si le principe "100% procédural" cesse d'être vrai pour une
+   catégorie entière.
+
+| Nom | Auteur | Source | Licence | URL | Utilisation |
+|---|---|---|---|---|---|
+| _(aucun à ce jour)_ | | | | | |
