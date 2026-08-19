@@ -15,8 +15,10 @@ matériaux, direction artistique low-poly/PS1.
 - `src/game/Player.js` / `src/game/Enemies.js` — géométrie des personnages du mode aventure
 - `src/modes/karting/Kart.js` (fonction `buildKartMesh`) / `src/modes/karting/Circuit.js` —
   géométrie du kart et du circuit (piste, barrières, décor)
-- `src/modes/superhero/Hero.js` (fonction `buildHeroMesh`) / `src/modes/superhero/City.js` —
-  géométrie du héros et de la ville (immeubles, rues, décor, ciel)
+- `src/modes/superhero/Hero.js` (fonction `buildHeroMesh`) / `src/modes/superhero/City.js`
+  (`buildCityVisuals`) — géométrie du héros et de la ville (immeubles, rues, décor, ciel), à
+  partir de données déjà résolues par `shared/cityGenerator.js` (génération, pas du ressort de ce
+  fichier — voir l'agent `level-design` pour ce côté-là)
 - `src/game/Vegetation.js` — props de décor réutilisables entre les modes (herbe, fleurs,
   panneaux, tonneaux, pneus, cascade)
 - `src/style.css` — habillage des écrans/HUD des trois modes
@@ -38,6 +40,19 @@ matériaux, direction artistique low-poly/PS1.
 - Éléments répétés en grand nombre (barrières, arbres, rochers du circuit) : utiliser
   `THREE.InstancedMesh` (voir `Circuit.js`), pas un mesh par instance — c'est la règle de
   performance #13 du cahier des charges (draw calls maîtrisés).
+
+## CSS des écrans (`src/style.css`)
+
+- Chaque écran (`.screen`) doit son positionnement plein-écran à `position: absolute; inset: 0;
+  z-index: 10` posé par la classe `.screen` — **ne jamais redéclarer `position` sur un sélecteur
+  ID ciblant un écran précis** (`#screen-xxx { position: ... }`) sans vérifier explicitement que
+  ça ne change pas la valeur : une spécificité d'ID bat toujours une spécificité de classe, quel
+  que soit l'ordre des règles dans le fichier, et écraserait silencieusement `position: absolute`
+  — l'écran se retrouverait positionné en flux normal, poussé hors du viewport, invisible, alors
+  que son état JS/`classList` resterait parfaitement correct. C'est un bug réel déjà rencontré
+  (écrans leaderboard), voir `CLAUDE.md` "Pièges connus". Si un écran a besoin d'un contexte de
+  positionnement pour un `::before`/`::after` en `position: absolute; inset: 0`, `.screen` fournit
+  déjà `position: absolute`, ce qui suffit — pas besoin d'ajouter `position: relative` par-dessus.
 
 ## Caméra
 

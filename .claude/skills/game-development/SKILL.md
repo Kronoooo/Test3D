@@ -102,10 +102,31 @@ S'il faut un jour plusieurs niveaux/circuits/villes : transformer `buildLevel`/`
 `buildFPSLevel` en fonction paramétrée par un id ou un petit objet de données, plutôt que dupliquer
 le fichier. À documenter dans `docs/architecture.md` le jour où cette décision est prise.
 
+**Exception — mode super-héros** : `City.js` a été scindé en deux fonctions distinctes.
+`generateCityData(seed)` (dans `shared/cityGenerator.js`, ESM pur, aucun `THREE.*`) produit des
+données 100% scalaires (`buildings: [{x,z,w,d,h,color,isLandmark}]`) ; `buildCityVisuals(scene,
+cityData)` (dans `City.js`) construit les meshes à partir de ces données déjà résolues. C'est ce
+qui a permis d'ajouter un backend optionnel qui génère `cityData` côté serveur (voir "Backend
+optionnel" ci-dessous) sans dupliquer la logique de génération. Les 3 autres générateurs de
+niveau (`Level.js`, `Circuit.js`, `FPSLevel.js`) n'ont **pas** ce découpage — ils mélangent
+encore `Box`/mesh Three.js directement dans les structures consommées par `Collision.js` — donc
+ne pas supposer que ce patron s'applique déjà partout avant de vérifier le fichier concerné.
+
+## Backend optionnel
+
+Un serveur Node/Express **optionnel** (`server/`, package isolé, jamais dans le bundle client)
+existe pour deux usages précis : synchronisation en ligne du leaderboard, et génération de
+villes côté serveur pour le mode super-héros uniquement (voir juste au-dessus). Voir `CLAUDE.md`
+section "Backend optionnel" et `docs/backend.md` pour le détail. Invariant à ne jamais casser :
+**le jeu doit rester 100% jouable si ce serveur est éteint ou injoignable** — tout appel réseau
+côté client (`src/net/LeaderboardSync.js`/`CityClient.js`) a un timeout court et un repli local
+silencieux, jamais d'exception visible ni de blocage.
+
 ## Sauvegarde
 
 Aucune sauvegarde de progression de partie (tout redémarre à zéro à chaque lancement d'un mode).
-Seules les **préférences de contrôles** (`KeyBindingsStore`) sont persistées en `localStorage`,
-partagées par tous les modes (de même que les volumes musique/effets, `AudioManager`). Si une
-sauvegarde de progression est ajoutée un jour, suivre le même principe (`localStorage`, pas de
-backend).
+Les **préférences de contrôles** (`KeyBindingsStore`) et les volumes (`AudioManager`) restent
+persistés uniquement en `localStorage`, sans équivalent serveur. Si une sauvegarde de progression
+est ajoutée un jour, suivre le même principe de repli local que le leaderboard/les villes
+(`localStorage` comme source de vérité immédiate, un backend strictement optionnel en plus —
+jamais un prérequis pour jouer).

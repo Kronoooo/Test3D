@@ -231,6 +231,46 @@ projet pour un bénéfice purement nominal, à l'encontre de la consigne "adapte
 existante plutôt que tout réécrire inutilement". Si une confusion réelle apparaît un jour (par
 exemple si `src/game/` accumule du code qui n'est plus vraiment "partagé"), reconsidérer alors.
 
+## Backend optionnel, périmètre volontairement restreint à 2 usages sur 1 mode
+
+**Décision** : ajout d'un serveur Node/Express **optionnel** (`server/`, package isolé) pour deux
+usages seulement : (1) synchronisation en ligne du leaderboard (fusion avec le store local, jamais
+en remplacement), (2) villes générées à la demande pour le mode Super-héros uniquement. La logique
+de validation/génération partagée entre client et serveur vit dans `shared/` (ESM pur, zéro
+dépendance DOM/Node-only), importée telle quelle des deux côtés plutôt que dupliquée.
+
+**Pourquoi ce périmètre précis** : la demande initiale couvrait 4 usages serveur (scores,
+préférences, sauvegarde de progression, niveaux procéduraux) sur les 4 modes, plus une refonte
+générale (FSM générique, modèle de données unifié, Jest). Contradictoire avec plusieurs choix déjà
+actés (jeu 100% jouable sans backend, niveaux codés en dur, pas de framework de test, dépendances
+npm minimales — voir "Contexte et objectif"/"Système de course"/"Niveau codé en dur" ci-dessus) et
+disproportionné pour ce qui restait un prototype. Recadré avec l'utilisateur à 2 chantiers
+priorisés : le leaderboard (le moins invasif, un système client existant à compléter) et les
+niveaux procéduraux, restreints au seul mode dont le générateur sépare déjà proprement les données
+(scalaires purs) de la construction Three.js — `City.js` retournait déjà `buildings:
+[{x,z,w,d,h}]` sans mesh mêlé. Les 3 autres générateurs (`Level.js`, `Circuit.js`, `FPSLevel.js`)
+mélangent `Box`/mesh directement dans les structures consommées par `Collision.js`, et le tracé du
+karting est validé par simulation headless contre l'auto-intersection — une régénération aléatoire
+défairait cette garantie sans un nouveau système de validation à la volée. Détail complet et
+justification dans `docs/backend.md`.
+
+**Contraintes dures conservées** : le jeu reste jouable à 100% sans ce serveur (timeout court +
+repli local systématique sur chaque appel réseau, voir `src/net/`) ; `LeaderboardStore` reste
+100% synchrone (le décorateur `LeaderboardSync` ne change pas son API, `LeaderboardUI.js` n'a
+jamais eu besoin d'être modifié) ; pas de Jest, vérification via des scripts headless du même
+patron que `scripts/verify-input.mjs` (`test:city`/`test:server`).
+
+**Rendre `startSuperHero()` asynchrone sans casser l'architecture synchrone du reste du
+projet** : plutôt que de rendre le constructeur de `SuperHeroMode` lui-même asynchrone (aurait
+demandé de revoir `disposeActiveMode()`/la boucle de rendu pour gérer un état "chargement"), les
+données de ville sont résolues (réseau ou repli local) **avant** `new SuperHeroMode(...)`, dans
+`main.js`. Le constructeur du mode reste 100% synchrone. Ça n'a nécessité aucune garde
+supplémentaire dans `animate()` : chaque branche y teste déjà `appState === App.X && activeMode`
+(jamais `appState` seul), et `appState`/`activeMode` ne sont affectés qu'en tout dernier dans
+chaque `startXxx()` — pendant l'`await`, `animate()` ne fait simplement rien ce frame-là. Une
+propriété déjà là pour une autre raison (éviter une double-référence pendant la pause) s'est
+révélée être exactement ce qu'il fallait pour sécuriser un futur point d'entrée asynchrone.
+
 ## Assets 100% procéduraux
 
 **Décision** : aucun asset binaire externe (modèle 3D, texture, fichier audio), dans aucun des

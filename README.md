@@ -22,6 +22,10 @@ inspirée des jeux 3D PS1/N64 (brouillard, formes simples, ombres dures, pas de 
 - [Vite](https://vitejs.dev/) pour le développement et le build
 - JavaScript vanilla (ES modules), HTML5, CSS3
 - WebAudio API pour les sons et la musique (générés par code, sans fichiers audio)
+- **Backend optionnel** : petit serveur Node/Express (`server/`, package isolé) pour un
+  leaderboard partagé en ligne et des villes générées à la demande côté serveur (mode
+  Super-héros) — voir [docs/backend.md](./docs/backend.md). Le jeu reste **100% jouable sans
+  lui** : rien n'est bloquant ni visible s'il est éteint.
 
 ## Installation
 
@@ -47,6 +51,19 @@ Build de production :
 npm run build
 npm run preview
 ```
+
+### Backend optionnel (leaderboard en ligne + villes générées côté serveur)
+
+Facultatif — le jeu fonctionne normalement sans cette étape. Dans un second terminal :
+
+```bash
+npm install --prefix server   # une seule fois
+npm run server                 # http://localhost:3001
+```
+
+`npm run dev` proxifie déjà `/api/*` vers ce serveur (voir `vite.config.js`). Détails complets,
+justification du périmètre (pourquoi seul le mode Super-héros a des niveaux procéduraux
+serveur) et déploiement en production dans [docs/backend.md](./docs/backend.md).
 
 ## Contrôles
 
@@ -87,10 +104,16 @@ et des missions de vol. En résumé :
 - `src/game/` — briques partagées : rendu, contrôles, caméra, collisions, particules, végétation/props, leaderboard
 - `src/modes/adventure/` — mode plateforme (niveau, joueur, ennemis, état de jeu)
 - `src/modes/karting/` — mode course (circuit, kart, IA, power-ups, gestion de course)
-- `src/modes/superhero/` — mode vol (ville, héros, missions anneaux + secours)
+- `src/modes/superhero/` — mode vol (ville, héros, missions anneaux + secours) — la génération des
+  *données* de ville (immeubles) est séparée de leur construction visuelle, voir `shared/` ci-dessous
 - `src/modes/fps/` — mode tir 1re personne (niveau, joueur, armes, ennemis, boss)
 - `src/ui/` — HUD des quatre modes, menu de contrôles, menu audio, leaderboard, panneau de debug des inputs
 - `src/audio/` — musique procédurale (`MusicEngine.js`) et sons (`AudioManager.js`)
+- `src/net/` — client réseau du backend optionnel (`LeaderboardSync.js`, `CityClient.js`), avec
+  repli local systématique si le serveur est absent
+- `shared/` — logique pure (validation du leaderboard, génération de ville) partagée telle
+  quelle entre le client et le serveur optionnel
+- `server/` — backend optionnel (Express, package isolé) — voir [docs/backend.md](./docs/backend.md)
 
 ## Gameplay
 
@@ -123,7 +146,10 @@ arcade : accélération/décélération, montée/descente directes, virage avec 
 boost (vitesse + recul caméra + léger FOV dynamique), légère inertie. Deux missions
 enchaînées : un parcours de 10 anneaux à traverser dans l'ordre avant la fin du temps (avec
 montées, descentes et virages entre les immeubles), puis une mission de secours (repérer un
-civil, le récupérer, le ramener à la base). Écrans d'échec (temps écoulé) et de victoire.
+civil, le récupérer, le ramener à la base). Écrans d'échec (temps écoulé) et de victoire. La
+disposition des immeubles peut être générée par le [backend optionnel](./docs/backend.md) (ville
+différente à chaque partie) ; sans serveur, une disposition locale fixe et identique à avant
+prend le relais automatiquement — aucune différence de jouabilité, seulement de variété visuelle.
 
 ### Mode FPS
 Un niveau en couloirs/salles inspiré Quake/Doom/Quake II (esthétique et gameplay, pas de copie),
@@ -144,8 +170,12 @@ Chaque mode calcule un score à la fin d'une partie (gemmes/victoire en aventure
 karting, succès de mission en super-héros, ennemis/boss/secret/dégâts en FPS). Si le score entre
 dans le **top 10** du jeu concerné, un écran "NEW HIGH SCORE" à la borne d'arcade demande un pseudo
 de 3 à 6 caractères (clavier, Retour arrière, Entrée, Échap pour annuler). Un classement séparé par
-jeu (jamais mélangés), persisté en `localStorage`, consultable à tout moment depuis
-**MENU PRINCIPAL → LEADERBOARD** ou directement depuis chaque écran de fin de partie.
+jeu (jamais mélangés), persisté en `localStorage` (source de vérité immédiate, toujours à jour même
+hors ligne), consultable à tout moment depuis **MENU PRINCIPAL → LEADERBOARD**, depuis le **menu
+pause** en cours de partie, ou directement depuis chaque écran de fin de partie. Si le
+[backend optionnel](./docs/backend.md) est joignable, les scores se synchronisent aussi en ligne
+(fusionnés avec le classement local, jamais en remplacement) — utile pour partager un classement
+entre plusieurs onglets/appareils.
 
 ### Audio
 Une musique "house piano" énergique générée en direct par WebAudio (kick 4 temps, clap, hi-hats,
@@ -178,15 +208,26 @@ skills dans `.claude/skills/`.
 ## Tests
 
 Pas de suite automatisée complète pour l'instant — voir `.claude/skills/testing/` pour la
-procédure de vérification manuelle à suivre après une modification (couvre les quatre modes). Une
-exception : `npm run test:input` (`scripts/verify-input.mjs`) vérifie de façon headless (sans
-navigateur) tout le pipeline clavier → action → mouvement — AZERTY et QWERTY, dans les 3 modes à
-caméra 3e personne (aventure, karting, super-héros) — en quelques secondes ; à lancer après toute
-modification touchant les contrôles ou le mouvement. Il ne couvre pas le mode FPS (souris/pointer
-lock, hors de son champ — voir `CLAUDE.md`, "Vue et tir (FPS)"), à vérifier manuellement. Pour les
-autres bugs de mouvement/physique/IA, un script Node headless jetable qui importe directement les
-classes du jeu (voir méthode documentée dans `CLAUDE.md`, "Pièges connus") permet de vérifier des
-minutes de jeu simulé en quelques secondes, sans navigateur.
+procédure de vérification manuelle à suivre après une modification (couvre les quatre modes).
+Trois scripts headless permanents (sans navigateur, sans framework de test) :
+
+- `npm run test:input` (`scripts/verify-input.mjs`) : pipeline clavier → action → mouvement —
+  AZERTY et QWERTY, dans les 3 modes à caméra 3e personne (aventure, karting, super-héros). Ne
+  couvre pas le mode FPS (souris/pointer lock, hors de son champ — voir `CLAUDE.md`, "Vue et tir
+  (FPS)"), à vérifier manuellement.
+- `npm run test:city` (`scripts/verify-city-generator.mjs`) : génération des villes du mode
+  super-héros (déterminisme par seed, absence de piège pour le parcours d'anneaux).
+- `npm run test:server` (`scripts/verify-server.mjs`) : le backend optionnel, démarré en mémoire
+  sur un port éphémère et testé via de vraies requêtes HTTP.
+
+Pour les autres bugs de mouvement/physique/IA, un script Node headless jetable qui importe
+directement les classes du jeu (voir méthode documentée dans `CLAUDE.md`, "Pièges connus") permet
+de vérifier des minutes de jeu simulé en quelques secondes, sans navigateur. **Limite importante**
+de cette approche : elle ne vérifie que l'état JS/DOM, pas le rendu visuel réel — un bug de
+spécificité CSS peut rendre un écran invisible (poussé hors du viewport) alors que tout l'état
+applicatif est correct ; ce genre de bug ne se révèle qu'en observant le rendu réel (capture
+d'écran/navigateur, voir `CLAUDE.md` "Pièges connus" pour un cas concret rencontré sur les écrans
+du leaderboard).
 
 ## Roadmap
 

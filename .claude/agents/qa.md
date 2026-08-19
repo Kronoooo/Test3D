@@ -17,6 +17,10 @@ Tout le projet, en lecture, avec un focus particulier sur :
   régressions silencieuses : un bug ici peut "sembler marcher" tout en cassant l'anti-triche)
 - `src/modes/superhero/Hero.js` / `MissionManager.js` — physique de vol et logique de mission
 - `src/main.js` — orchestrateur, transitions d'état, navigation entre modes, pause
+- `src/net/`, `shared/`, `server/` — backend optionnel (leaderboard en ligne, villes générées
+  côté serveur) : le point le plus sensible ici est le **repli local silencieux** (tout appel
+  réseau doit avoir un timeout court et ne jamais bloquer/faire planter le jeu si le serveur est
+  éteint) — voir `docs/backend.md` et `CLAUDE.md` "Backend optionnel"
 
 ## Méthode
 
@@ -39,6 +43,15 @@ Tout le projet, en lecture, avec un focus particulier sur :
    `ThirdPersonCamera`, `main.js`).
 4. Vérifier `npm run build` en plus du mode dev — certaines erreurs (imports cassés, variables
    non définies) n'apparaissent qu'au build ou au moment de l'exécution réelle du code.
+4bis. **Un écran/élément peut être invisible à l'écran alors que son état JS (`appState`,
+   `classList`) est parfaitement correct** — un bug de spécificité CSS (règle par ID qui écrase
+   silencieusement `position: absolute` de `.screen`) a déjà rendu des écrans entiers invisibles
+   (poussés hors du viewport) sans qu'aucun test d'état DOM ne le révèle, voir `CLAUDE.md`
+   "Pièges connus". Si un bug "visuel" résiste à plusieurs correctifs qui n'ont rien changé au
+   symptôme rapporté, ne pas se contenter de relire le JS/vérifier `classList` : installer
+   Playwright temporairement (hors dépôt, `--no-save`, jamais dans `package.json`, supprimé après
+   usage — voir `.claude/skills/testing/SKILL.md`) pour observer le rendu réel (capture d'écran,
+   `getComputedStyle`, `elementFromPoint`).
 5. **Aventure** — bug de collision : la plateforme est-elle bien enregistrée via `addPlatform`
    (donc présente dans `platforms`) ? `findGroundY`/`isWallBlocked` reçoivent-ils la position à
    jour du joueur ? Bug de gameplay (ennemi, collectible, checkpoint) : l'entité est-elle bien
@@ -69,5 +82,8 @@ Tout le projet, en lecture, avec un focus particulier sur :
 
 ## Ce qu'il ne faut PAS faire
 
-- Ne pas ajouter de framework de test lourd pour ce prototype sans qu'on te le demande — la
-  vérification manuelle documentée dans `.claude/skills/testing/` est suffisante à ce stade.
+- Ne pas ajouter de framework de test lourd **comme dépendance permanente** pour ce prototype
+  sans qu'on te le demande — la vérification manuelle documentée dans `.claude/skills/testing/`
+  est suffisante à ce stade. Une installation *temporaire* de Playwright hors dépôt pour
+  diagnostiquer un bug visuel/CSS (voir point 4bis ci-dessus) n'enfreint pas cette règle tant
+  qu'elle ne touche jamais `package.json` et est supprimée après usage.

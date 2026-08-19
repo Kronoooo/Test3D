@@ -131,8 +131,8 @@ peuvent être ignorés).
 - Pause (Échap) puis CONTINUER re-capture la souris automatiquement, sans clic supplémentaire sur
   le canvas.
 
-**Leaderboard** (tout changement dans `src/game/Leaderboard.js`, `src/ui/LeaderboardUI.js`, ou
-les callbacks de fin de partie dans `main.js`) :
+**Leaderboard** (tout changement dans `src/game/Leaderboard.js`, `src/ui/LeaderboardUI.js`,
+`src/net/LeaderboardSync.js`, ou les callbacks de fin de partie dans `main.js`) :
 - Terminer une partie avec un score qui entre dans le top 10 du jeu concerné affiche l'overlay
   NEW HIGH SCORE ; un score qui n'y entre pas ne l'affiche pas.
 - Saisie du pseudo : lettres/chiffres seulement, majuscules à l'affichage, Retour arrière efface,
@@ -141,7 +141,18 @@ les callbacks de fin de partie dans `main.js`) :
   la page conserve le classement (`localStorage`).
 - MENU PRINCIPAL → LEADERBOARD → un jeu → top 10 → ← RETOUR (deux niveaux) fonctionne ; le bouton
   LEADERBOARD de chaque écran de fin de partie ouvre directement le classement du bon jeu et
-  ← RETOUR ramène au menu principal (pas à l'écran de fin déjà quitté).
+  ← RETOUR ramène au menu principal (pas à l'écran de fin déjà quitté) ; le bouton LEADERBOARD du
+  menu **pause** ouvre directement le classement du jeu en pause et ← RETOUR ramène à la pause
+  (pas au menu — la partie ne doit jamais être abandonnée par ce chemin).
+- **IMPORTANT — vérifier VISUELLEMENT que l'écran s'affiche réellement**, pas seulement que le
+  clic ne provoque pas d'erreur console : un bug de spécificité CSS a déjà rendu les écrans
+  leaderboard invisibles (poussés hors du viewport par une règle `position` en trop) alors que
+  tout l'état JS/DOM était correct — voir `CLAUDE.md`, "Pièges connus". `element.isVisible()`/
+  `classList` ne suffisent pas à détecter ce genre de bug.
+- Backend optionnel (`npm run server`, voir `docs/backend.md`) : **serveur éteint**, tout doit
+  fonctionner comme en local pur (repli silencieux, jamais d'erreur/blocage visible) ;
+  **serveur allumé**, un score soumis doit être retrouvable depuis un 2e onglet après réouverture
+  de LEADERBOARD (fusion, pas d'écrasement).
 
 ## 4. Conditions de fin de partie
 
@@ -188,7 +199,32 @@ simulée pour ce genre de vérification, seule la géométrie/collision du nivea
 CLAUDE.md, "Pièges connus", pour le détail de chacun). Supprimer le script une fois le diagnostic
 terminé (ne pas le laisser traîner dans le dépôt).
 
+## Méthode de diagnostic visuel/CSS (bug "invisible" alors que l'état JS est correct)
+
+Un bug de rendu (écran qui ne s'affiche pas, contenu invisible, mauvais positionnement) peut
+passer TOUS les contrôles habituels — `npm run build`, `npm run test:input`, aucune erreur dans
+la console, `appState`/`classList` corrects — parce qu'aucun de ces contrôles ne calcule le
+layout CSS réel. C'est arrivé pour de vrai : les écrans leaderboard étaient poussés hors du
+viewport par une règle CSS plus spécifique (`#screen-leaderboard-select { position: relative }`)
+qui écrasait silencieusement le `position: absolute` de `.screen` — voir `CLAUDE.md`, "Pièges
+connus", pour le détail.
+
+Si un bug "invisible à la lecture du code/des logs" est suspecté après plusieurs correctifs qui
+n'ont rien changé au symptôme rapporté : installer Playwright **temporairement**, hors du dépôt
+(`npm init -y && npm install playwright --no-save` dans un dossier scratch, jamais dans
+`package.json`), et écrire un script jetable qui charge la vraie page dans un Chromium headless,
+rejoue le scénario exact rapporté, et capture `page.screenshot()` + `getComputedStyle(el)` +
+`document.elementFromPoint(x, y)` avant/après. Ça révèle en quelques minutes des bugs de layout
+qu'aucune quantité de relecture de code ou de vérification d'état DOM ne peut trouver. Supprimer
+Playwright et le script une fois le diagnostic terminé (voir "Ce qu'il ne faut pas faire"
+ci-dessous — cette installation temporaire n'est pas une exception à cette règle, elle ne touche
+jamais `package.json`).
+
 ## Ce qu'il ne faut pas faire
 
-- Ne pas introduire un framework de test (Vitest, Playwright...) pour ce prototype sans demande
-  explicite — la checklist ci-dessus est le contrat de qualité actuel du projet.
+- Ne pas introduire un framework de test (Vitest, Playwright...) **comme dépendance permanente**
+  pour ce prototype sans demande explicite — la checklist ci-dessus est le contrat de qualité
+  actuel du projet. Une installation *temporaire* et *hors dépôt* pour diagnostiquer un bug visuel
+  autrement introuvable (voir "Méthode de diagnostic visuel/CSS" ci-dessus) n'enfreint pas cette
+  règle tant qu'elle ne touche jamais `package.json`/`package-lock.json` et est supprimée après
+  usage.

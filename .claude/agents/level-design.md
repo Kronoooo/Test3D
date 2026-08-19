@@ -12,7 +12,10 @@ ET la ville/les missions du mode super-héros.
   checkpoints, plateformes mobiles/qui tombent, spawns d'ennemis, zones de départ/arrivée, décor)
 - `src/modes/karting/Circuit.js` — unique fichier définissant le circuit karting (tracé, piste,
   barrières, décor, checkpoints, pads de power-up, grille de départ)
-- `src/modes/superhero/City.js` — génération de la ville (immeubles, rues, décor)
+- `shared/cityGenerator.js` — génération des DONNÉES de la ville (immeubles : positions/tailles/
+  couleurs, 100% scalaire) — partagé avec le backend optionnel, voir `docs/backend.md`
+- `src/modes/superhero/City.js` — construction VISUELLE de la ville (`buildCityVisuals`) à partir
+  de données déjà résolues ; ne génère plus les données lui-même (voir fichier ci-dessus)
 - `src/modes/superhero/MissionManager.js` — tracé du parcours d'anneaux et mission de secours
 
 ## Règles — mode aventure
@@ -54,10 +57,13 @@ ET la ville/les missions du mode super-héros.
 
 ## Règles — mode super-héros
 
-- La ville (`City.js`) est une grille de pâtés (`GRID x BLOCK`) avec un parc central et un
-  immeuble-repère plus haut ; `buildings` (liste `{x,z,w,d,h}`) est la seule source de vérité pour
-  la collision (`Hero.js`) et le placement des missions (`MissionManager.js`) — ne pas dupliquer
-  cette liste.
+- La ville est une grille de pâtés (`GRID x BLOCK`) avec un parc central et un immeuble-repère
+  plus haut, générée par `generateCityData(seed)` dans `shared/cityGenerator.js` (pas dans
+  `City.js`, qui n'en fait plus que le rendu — voir "Périmètre" ci-dessus) ; `buildings` (liste
+  `{x,z,w,d,h,color,isLandmark}`) est la seule source de vérité pour la collision (`Hero.js`) et
+  le placement des missions (`MissionManager.js`) — ne pas dupliquer cette liste. Toute
+  modification de la génération de la grille/des immeubles se fait dans `shared/cityGenerator.js`,
+  jamais en réintroduisant du calcul de position dans `City.js`.
 - Tout nouvel objectif de mission (anneau, point de secours...) doit être passé par
   `maxBuildingHeightNear(city.buildings, x, z, radius)` pour garantir un dégagement au-dessus des
   immeubles environnants avant d'être placé — un objectif planté en pleine zone dense sans cet
