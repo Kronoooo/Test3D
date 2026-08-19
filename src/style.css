@@ -288,6 +288,22 @@ button:active {
   transform-origin: left;
 }
 
+/* --- Indicateur "chargement de la ville" (mode super-héros, backend optionnel) --- */
+#hero-loading-indicator {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 15;
+  pointer-events: none;
+  color: #4dd2ff;
+  background: rgba(0, 0, 0, 0.55);
+  border: 2px solid #4dd2ff;
+  padding: 0.6rem 1.4rem;
+  font-size: 1rem;
+  letter-spacing: 0.05rem;
+}
+
 /* --- HUD Karting --- */
 #karting-hud {
   position: absolute;
@@ -721,9 +737,15 @@ button:active {
   font-size: 3.2rem;
 }
 
+/* Pas de `position: relative` ici : `.screen` pose déjà `position: absolute` (voir plus haut),
+   qui suffit comme contexte de positionnement pour le `::before` (scanlines) ci-dessous. Une
+   règle ID `position: relative` avait auparavant ÉCRASÉ ce `position: absolute` (spécificité
+   d'ID > spécificité de classe, peu importe l'ordre des règles) : l'écran perdait son
+   `inset: 0` et se retrouvait poussé en flux normal juste sous le viewport (canvas du jeu
+   visible au premier plan à la place) — c'était la cause réelle du "leaderboard invisible/jeu
+   figé" rapporté, reproduit et confirmé visuellement (Playwright headless), voir CLAUDE.md. */
 #screen-leaderboard-select,
 #screen-leaderboard-list {
-  position: relative;
   overflow: hidden;
 }
 

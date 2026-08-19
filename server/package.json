@@ -1,0 +1,15 @@
+{
+  "name": "retro-adventure-server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Backend optionnel de Retro Adventure : leaderboard partagé + villes procédurales du mode super-héros. Voir /docs/backend.md à la racine du dépôt. Isolé du package.json du client (Vite) : ces dépendances n'entrent jamais dans le bundle du jeu.",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js"
+  },
+  "dependencies": {
+    "express": "^4.19.0",
+    "cors": "^2.8.5"
+  }
+}

@@ -2,9 +2,10 @@ import * as THREE from 'three';
 import { createSceneWithFog, disposeObject3D } from '../../game/SceneSetup.js';
 import { ThirdPersonCamera } from '../../game/ThirdPersonCamera.js';
 import { ParticleSystem } from '../../game/Particles.js';
-import { buildCity } from './City.js';
+import { buildCityVisuals } from './City.js';
 import { Hero } from './Hero.js';
 import { MissionManager } from './MissionManager.js';
+import { generateCityData, DEFAULT_CITY_SEED } from '../../../shared/cityGenerator.js';
 
 const SPEED_TO_KMH = 12; // facteur cosmétique pour l'affichage HUD ("vitesse en km/h")
 const BASE_FOV = 62;
@@ -15,7 +16,12 @@ const BOOST_FOV = 74;
 // que AdventureMode/KartingMode (update/scene/dispose) — voir CLAUDE.md, "Architecture
 // multi-mode". Réutilise SceneSetup/ThirdPersonCamera/Particles/InputManager/AudioManager.
 export class SuperHeroMode {
-  constructor({ camera, canvas, input, audio }) {
+  // `cityData` : données de ville déjà résolues (voir shared/cityGenerator.js et
+  // src/net/CityClient.js) — locales ou reçues du serveur optionnel, main.js les résout
+  // AVANT de construire le mode (voir startSuperHero()) pour que ce constructeur reste 100%
+  // synchrone. Valeur par défaut fournie pour tout appelant qui ne passerait rien
+  // explicitement (scripts de vérification, robustesse).
+  constructor({ camera, canvas, input, audio, cityData = generateCityData(DEFAULT_CITY_SEED) }) {
     this.camera = camera;
     this.baseCameraFov = camera.fov;
     this.input = input;
@@ -24,7 +30,7 @@ export class SuperHeroMode {
     const { scene } = createSceneWithFog(0x6ec6ff, 60, 220, { ambientIntensity: 0.8, sunIntensity: 1.0 });
     this.scene = scene;
 
-    this.city = buildCity(scene);
+    this.city = buildCityVisuals(scene, cityData);
     this.hero = new Hero(scene, new THREE.Vector3(0, 6, this.city.cityHalf * 0.85));
     this.hero.yaw = Math.PI; // fait face au centre de la ville au décollage
 

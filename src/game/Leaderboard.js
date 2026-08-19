@@ -2,16 +2,17 @@
 // Leaderboard). Générique par construction : ajouter un futur 5e jeu ne demande qu'un id de
 // plus dans GAME_IDS/GAME_LABELS, aucun autre code à toucher (LeaderboardStore/LeaderboardUI
 // ne connaissent que des ids de chaîne, jamais un mode en particulier).
-const STORAGE_KEY = 'retro-adventure-leaderboard-v1';
-const MAX_ENTRIES = 10;
+//
+// Le schéma/la validation (GAME_IDS/GAME_LABELS/sanitizeName/normalizeEntry/normalizeList)
+// vivent désormais dans shared/leaderboardSchema.js, PARTAGÉ avec le serveur optionnel (voir
+// CLAUDE.md, "Backend optionnel" et docs/backend.md) — pour que le serveur applique exactement
+// les mêmes règles de validation que le client, sans dupliquer la logique. Ré-exportés ici tels
+// quels pour qu'aucun import existant (main.js, LeaderboardUI.js) n'ait à changer.
+import { GAME_IDS, GAME_LABELS, MAX_ENTRIES, sanitizeName, normalizeEntry, normalizeList } from '../../shared/leaderboardSchema.js';
 
-export const GAME_IDS = ['adventure', 'karting', 'superhero', 'fps'];
-export const GAME_LABELS = {
-  adventure: 'AVENTURE',
-  karting: 'KARTING',
-  superhero: 'SUPER-HÉROS',
-  fps: 'FPS',
-};
+export { GAME_IDS, GAME_LABELS, sanitizeName };
+
+const STORAGE_KEY = 'retro-adventure-leaderboard-v1';
 
 // `data` peut être n'importe quoi (localStorage manipulé à la main, ancienne version du
 // schéma, écriture partielle...) : seul un objet simple (pas `null`, pas un tableau — un
@@ -29,51 +30,6 @@ function load() {
     // localStorage indisponible/corrompu (mode privé strict...) : on repart d'un classement vide
   }
   return {};
-}
-
-// Alphanumérique majuscule uniquement, 3-6 caractères — filtrage déjà fait à la saisie
-// (voir LeaderboardUI.js), appliqué une deuxième fois ici comme barrière côté stockage
-// (défense en profondeur : jamais de HTML/texte arbitraire persisté comme "nom").
-export function sanitizeName(name) {
-  return (name || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
-}
-
-// Valide/normalise UNE entrée brute (venant de localStorage OU d'un submit() en cours) et
-// renvoie `null` si elle n'est pas récupérable — jamais une exception. C'est le point
-// d'entrée unique de toute donnée dans le store : `LeaderboardUI`/le reste du code peut donc
-// compter sur le fait qu'une entrée lue via `getTop()` a toujours `name`/`score` valides,
-// sans avoir à re-vérifier à chaque usage (voir CLAUDE.md, bug corrigé : un tableau
-// contenant une entrée `null`/malformée faisait planter `LeaderboardUI.renderList` en
-// lisant `entry.name` sur `null`).
-function normalizeEntry(raw) {
-  if (!raw || typeof raw !== 'object') return null;
-  const score = Number(raw.score);
-  if (!Number.isFinite(score) || score < 0) return null; // pas de score exploitable -> entrée écartée
-  const name = sanitizeName(raw.name) || 'AAA';
-  const time = Number(raw.time);
-  const date = Number(raw.date);
-  return {
-    name,
-    score: Math.round(score),
-    // Temps de complétion en secondes (voir CLAUDE.md, section Chronomètre) — optionnel :
-    // `null` pour une entrée qui n'en a jamais eu (donnée d'avant l'ajout du chronomètre,
-    // ou jeu qui n'en fournit pas), jamais une valeur inventée.
-    time: Number.isFinite(time) && time >= 0 ? time : null,
-    date: Number.isFinite(date) ? date : Date.now(),
-  };
-}
-
-// Valide une liste entière (un jeu du classement) : tableau attendu, chaque entrée passée
-// par `normalizeEntry` (celles invalides sont silencieusement écartées, pas de crash),
-// triée et tronquée au Top 10 — une seule fonction pour cette logique, réutilisée au
-// chargement ET à chaque `submit()` plutôt que dupliquée.
-function normalizeList(rawList) {
-  if (!Array.isArray(rawList)) return [];
-  return rawList
-    .map(normalizeEntry)
-    .filter((e) => e !== null)
-    .sort((a, b) => b.score - a.score)
-    .slice(0, MAX_ENTRIES);
 }
 
 export class LeaderboardStore {
@@ -119,6 +75,26 @@ export class LeaderboardStore {
     const list = this.getTop(gameId);
     list.push({ name, score, time, date: Date.now() });
     this.data[gameId] = normalizeList(list);
+    this._save();
+    return this.data[gameId];
+  }
+
+  // Fusionne une liste distante (reçue du serveur, voir src/net/LeaderboardSync.js) dans le
+  // store local SANS l'écraser : combine avec les entrées locales déjà présentes, déduplique
+  // (une même partie déjà synchronisée ne doit pas apparaître deux fois), puis retrie/tronque
+  // via normalizeList comme n'importe quelle autre écriture. `localStorage` reste la source de
+  // vérité immédiate — cette fusion ne fait qu'incorporer ce que le serveur sait en plus.
+  mergeRemote(gameId, remoteList) {
+    if (!GAME_IDS.includes(gameId)) return this.getTop(gameId);
+    const combined = [...this.getTop(gameId), ...(Array.isArray(remoteList) ? remoteList : [])];
+    const seen = new Set();
+    const deduped = combined.filter((e) => {
+      const key = `${e && e.name}|${e && e.score}|${e && e.time}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+    this.data[gameId] = normalizeList(deduped);
     this._save();
     return this.data[gameId];
   }

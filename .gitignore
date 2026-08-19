@@ -2,3 +2,9 @@ node_modules/
 dist/
 .DS_Store
 *.log
+
+# Backend optionnel (voir docs/backend.md) : secrets et données générées au runtime, jamais
+# versionnées — server/data/.gitkeep reste suivi pour que le dossier existe dans un clone frais.
+.env
+server/.env
+server/data/*.json

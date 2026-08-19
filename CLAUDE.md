@@ -17,8 +17,11 @@ résolution — sauf l'exception documentée du mode FPS, voir "Vue et tir (FPS)
   gameplay, pas de copie — voir ASSETS.md), un niveau en couloirs/salles à parcourir jusqu'à la
   sortie (clés/portes, secret, ascenseur, 3 armes, 3 types d'ennemis).
 
-Le jeu s'exécute entièrement dans le navigateur, sans backend. Priorité du projet : **rester
-jouable et simple**, pas construire un moteur de jeu générique.
+Le jeu reste **100% jouable dans le navigateur sans rien d'autre** : aucun backend n'est requis
+pour lancer/terminer une partie dans n'importe lequel des 4 modes. Un serveur Node/Express
+**optionnel** existe en plus (leaderboard partagé, villes procédurales du mode Super-héros) —
+voir "Backend optionnel" plus bas et `docs/backend.md`. Priorité du projet : **rester jouable et
+simple**, pas construire un moteur de jeu générique.
 
 ## Technologies
 
@@ -34,7 +37,37 @@ npm install
 npm run dev       # serveur de développement (http://localhost:5173)
 npm run build     # build de production dans dist/
 npm run preview   # sert le build de production
+npm run test:city    # vérification headless de la génération de ville (shared/cityGenerator.js)
+npm run test:server  # vérification headless du serveur optionnel (server/app.js)
+
+npm install --prefix server   # une seule fois, backend optionnel — voir "Backend optionnel"
+npm run server                 # lance le backend optionnel (http://localhost:3001)
 ```
+
+## Backend optionnel
+
+Un serveur Node/Express **optionnel** vit dans `server/` (package.json isolé, dépendances
+jamais dans le bundle client). Voir `docs/backend.md` pour la vue d'ensemble complète
+(pourquoi, structure, déploiement) — invariants durs à respecter pour tout code qui y touche :
+
+- **Jamais bloquant, jamais visible s'il est éteint/injoignable** : `src/net/LeaderboardSync.js`
+  et `src/net/CityClient.js` ont chacun un timeout court (`AbortController`, ~2.5s) et un repli
+  silencieux (aucune exception propagée, aucun message d'erreur affiché au joueur).
+- **`LeaderboardStore` (`src/game/Leaderboard.js`) reste 100% synchrone** : `LeaderboardSync` la
+  décore sans changer sa forme (`getTop`/`isHighScore`/`submit` synchrones) — `LeaderboardUI.js`
+  n'a jamais eu besoin d'être modifié pour cette évolution, et ne doit jamais le devenir pour
+  une future évolution de ce backend non plus.
+- **Un seul mode a des niveaux procéduraux serveur : le Super-héros.** Voir `docs/backend.md`
+  pour la justification détaillée (seul `City.js` sépare déjà proprement données/rendu ; les 3
+  autres modes mélangent `Box`/mesh dans des structures consommées par `Collision.js`, et le
+  tracé du karting est validé par simulation headless contre l'auto-intersection).
+- **`shared/`** (racine du dépôt, ESM pur, zéro dépendance DOM/Three.js/Node-only) contient la
+  logique partagée entre client et serveur : `leaderboardSchema.js` (validation identique des
+  deux côtés) et `cityGenerator.js` (génération de données de ville, aucun `THREE.*`).
+- **Stockage** : fichiers JSON simples (`server/data/*.json`, écriture atomique — voir
+  `server/data/fileStore.js`), pas de base de données. Jamais versionnés (voir `.gitignore`).
+- **Pas de Jest** : vérification via `scripts/verify-city-generator.mjs`/`verify-server.mjs`,
+  même patron headless que `scripts/verify-input.mjs` (Node `assert`, pas de framework).
 
 ## Architecture multi-mode
 
@@ -105,7 +138,9 @@ src/modes/                    --- un dossier par jeu ("games") ---
     PowerUps.js                    pads, ramassage, effets (boost/bouclier/missile/piège)
   superhero/                     --- mode super-héros ---
     SuperHeroMode.js                orchestration du mode (scène, caméra dynamique, effets de vitesse, HUD state)
-    City.js                         génération de la ville (immeubles, rues, lampadaires, voitures, parc, ciel)
+    City.js                         buildCityVisuals(scene, cityData) : construction Three.js (rues, lampadaires,
+                                     voitures, parc, ciel) à partir de données déjà résolues (voir shared/cityGenerator.js
+                                     et "Backend optionnel" — locales par défaut ou reçues du serveur optionnel)
     Hero.js                         physique de vol arcade + mesh low-poly du héros
     MissionManager.js               mission 1 (anneaux) puis mission 2 (secours), chrono, état
   fps/                            --- mode FPS ---
@@ -124,6 +159,17 @@ scripts/verify-input.mjs    vérification headless permanente du pipeline clavie
                               le mode FPS (souris/pointer lock, pas de résonance caméra/joueur possible par
                               construction, voir "Vue et tir (FPS)") — voir "Procédure de test" et
                               "Pièges connus"
+scripts/verify-city-generator.mjs   idem pour shared/cityGenerator.js (`npm run test:city`) — voir "Backend optionnel"
+scripts/verify-server.mjs            idem pour server/app.js (`npm run test:server`) — voir "Backend optionnel"
+shared/                     --- ESM pur, partagé entre le client et le serveur optionnel, voir "Backend optionnel" ---
+  leaderboardSchema.js         validation du leaderboard (GAME_IDS/normalizeEntry/normalizeList...), extraite
+                                depuis src/game/Leaderboard.js pour que le serveur applique les mêmes règles
+  cityGenerator.js              generateCityData(seed) : données de ville du mode super-héros (aucun THREE.*)
+src/net/                    --- couche réseau côté client, backend optionnel ---
+  LeaderboardSync.js            décore LeaderboardStore avec une synchro serveur (API restée 100% synchrone)
+  CityClient.js                  fetchCityData() : ville serveur ou repli local silencieux
+server/                     --- backend optionnel (package.json isolé), voir "Backend optionnel" et docs/backend.md ---
+  app.js, index.js, routes/, data/, middleware/
 ```
 
 Le niveau aventure, le circuit karting et le niveau FPS sont **codés en dur** dans
@@ -281,9 +327,21 @@ pour un prototype : voir `docs/architecture.md`.
   la ville) puis `complete`. Chaque phase a son propre chrono (`RING_TIME_LIMIT`/
   `RESCUE_TIME_LIMIT`) ; dépasser le temps déclenche `onMissionFailed`.
 - **Hauteur des anneaux ajustée automatiquement** (`maxBuildingHeightNear` dans
-  `MissionManager.js`) : chaque anneau est relevé pour garder au moins 6m de dégagement au-dessus
-  des immeubles dans un rayon de 12m, pour garantir un couloir de vol franchissable — voir "Pièges
-  connus" pour le bug que ça corrige.
+  `MissionManager.js`) : chaque anneau est relevé pour garder au moins `CLEARANCE` (6m) de
+  dégagement au-dessus des immeubles dans un rayon `CHECK_RADIUS` (12m), pour garantir un
+  couloir de vol franchissable — voir "Pièges connus" pour le bug que ça corrige.
+  `maxBuildingHeightNear`/`buildRingCourse`/`CHECK_RADIUS`/`CLEARANCE` sont exportés (constantes
+  de module, pas locales à `buildRingCourse`) pour que
+  `scripts/verify-city-generator.mjs` puisse rejouer ce correctif contre des données de ville
+  générées côté serveur, pas seulement locales — voir "Backend optionnel".
+- **Données de ville vs rendu, scindés** : `City.js` ne fait plus QUE la construction Three.js
+  (`buildCityVisuals(scene, cityData)`) ; la génération des données (immeubles/positions/
+  couleurs) vit dans `shared/cityGenerator.js` (`generateCityData(seed)`, partagée avec le
+  serveur optionnel) et est résolue par `main.js` (`startSuperHero()`, via
+  `src/net/CityClient.js`) **avant** de construire `SuperHeroMode` — le constructeur du mode
+  reste 100% synchrone, `this.city.buildings` garde exactement la forme `{x,z,w,d,h}` déjà
+  consommée par `Hero.js`/`MissionManager.js`, quelle que soit la provenance des données (locale
+  ou serveur). Voir "Backend optionnel" et `docs/backend.md`.
 - **Caméra dynamique** : `SuperHeroMode._updateCamera` fait varier `tpCamera.distance` et
   `camera.fov` selon la vitesse/le boost (recul + léger élargissement du FOV), en plus du suivi
   standard de `ThirdPersonCamera`. `dispose()` restaure le FOV d'origine de la caméra partagée —
@@ -506,11 +564,22 @@ par la pause), et deux bus de volume (`setMusicVolume`/`setSfxVolume`, en 0–1)
   en tout début du listener Échap de `main.js`, plutôt que de compter sur l'ordre
   d'enregistrement — voir "Pièges connus" pour la règle générale à en tirer.
 - **Navigation** : MENU PRINCIPAL → LEADERBOARD → sélection du jeu → top 10 → ← RETOUR — même
-  patron que OPTIONS → CONTRÔLES. Les boutons LEADERBOARD des 7 écrans de fin de partie (un par
-  jeu × victoire/défaite, sauf l'échec de mission super-héros qui n'a pas de score, voir plus
-  haut) sautent directement l'étape de sélection (le jeu est déjà connu) et reviennent au menu
-  principal depuis la liste plutôt qu'à l'écran de fin déjà quitté (`leaderboardListFromSelect`
-  dans `main.js` distingue les deux origines pour que ← RETOUR ramène au bon endroit).
+  patron que OPTIONS → CONTRÔLES. Trois origines possibles pour l'écran "top 10"
+  (`leaderboardListBackTarget` dans `main.js` : `'select'`/`'menu'`/`'pause'`) : les boutons
+  LEADERBOARD des 7 écrans de fin de partie et le bouton LEADERBOARD du menu PAUSE sautent
+  directement l'étape de sélection (le jeu est déjà connu) ; les premiers reviennent au menu
+  principal depuis la liste (via `goToMenu()`, jamais un simple changement d'écran — voir
+  "Pièges connus" pour le bug de scène/musique orpheline que ça corrige), le second ramène à
+  l'écran PAUSE (`returnToPauseScreen()`) sans jamais abandonner la partie en cours.
+- **Synchronisation serveur optionnelle** (`src/net/LeaderboardSync.js`, voir "Backend
+  optionnel") : décore `LeaderboardStore` en gardant `getTop`/`isHighScore`/`submit`
+  **synchrones** — `submit()` persiste en local d'abord (inchangé), puis pousse le score vers le
+  serveur en arrière-plan (`fetch` avec timeout, échec silencieux). `pullRemote(gameId)`/
+  `pullAll()` récupèrent le classement serveur et le fusionnent via
+  `LeaderboardStore.mergeRemote()` (combine + déduplique par `name|score|time`, jamais
+  d'écrasement). `main.js` appelle `pullAll()` au démarrage et `pullRemote(gameId)` à chaque
+  ouverture de `openLeaderboardList()` — avec une garde (`leaderboardCurrentGameId`) contre une
+  réponse réseau tardive qui écraserait l'écran d'un jeu ouvert entre-temps.
 
 ## Règles concernant les assets
 
@@ -579,9 +648,60 @@ toute modification :
     arrière pour corriger, Entrée pour valider (désactivé sous 3 caractères), Échap pour annuler
     sans enregistrer. Le score doit apparaître dans le bon classement (jamais celui d'un autre
     jeu), rester après un rechargement de page (`localStorage`), et le bouton LEADERBOARD de
-    chaque écran de fin de partie doit ouvrir directement le classement du jeu concerné.
+    chaque écran de fin de partie doit ouvrir directement le classement du jeu concerné. Le
+    bouton LEADERBOARD du menu PAUSE doit ouvrir directement le classement du jeu en pause et
+    "← RETOUR" doit ramener à la pause (pas au menu) sans avoir interrompu la partie.
+11. **Backend optionnel** (voir "Backend optionnel", `docs/backend.md`) : `npm run test:city` et
+    `npm run test:server` doivent passer. Manuellement, serveur ÉTEINT : les 4 modes se lancent
+    normalement, Super-héros affiche brièvement "CHARGEMENT DE LA VILLE..." puis charge la ville
+    de repli (seed par défaut) sans erreur visible. Serveur ALLUMÉ (`npm run server` dans un 2e
+    terminal après `npm install --prefix server`) : Super-héros charge une disposition
+    d'immeubles différente à chaque nouvelle partie et le parcours d'anneaux reste franchissable
+    de bout en bout ; un score soumis survit à un rechargement de page ; un score soumis depuis
+    un 2e onglet apparaît dans le classement du 1er onglet après réouverture de LEADERBOARD.
+    Couper le serveur PENDANT une partie Super-héros déjà lancée ne doit rien casser (aucun fetch
+    n'a lieu après le chargement initial).
 
 ## Pièges connus
+
+- **Écrans leaderboard invisibles ("écran noir" / bloqué sur la scène du jeu précédent) à
+  cause d'une règle CSS ID qui écrasait silencieusement `position: absolute`** : `.screen`
+  (classe partagée par tous les écrans) pose `position: absolute; inset: 0;` pour couvrir tout
+  le viewport par-dessus le canvas. Une règle plus spécifique, ciblée par ID,
+  `#screen-leaderboard-select, #screen-leaderboard-list { position: relative; ... }` (ajoutée
+  pour donner un contexte de positionnement au `::before` de l'effet CRT) — **une spécificité
+  d'ID bat toujours une spécificité de classe, peu importe l'ordre des règles dans le
+  fichier**. Résultat : ces deux écrans perdaient leur `position: absolute`/`inset: 0`, se
+  retrouvaient positionnés en flux normal (donc poussés juste sous le viewport, invisibles),
+  et le canvas du jeu (dernier frame rendu, ou noir si rien n'avait encore été rendu) restait
+  affiché au premier plan à leur place — alors que le JS/l'état applicatif étaient corrects de
+  bout en bout (`appState`, `classList` sur les bons éléments, tout vérifié) : **ce bug n'était
+  pas détectable en lisant le JS ou en testant `element.classList`/`isVisible()`**, seul le
+  calcul de layout CSS réel (position/`getBoundingClientRect()` après cascade) le révèle.
+  Diagnostiqué en installant Playwright temporairement (hors dépôt, `--no-save`, pas une
+  dépendance permanente du projet — cohérent avec "pas de Jest/pas de framework de test" du
+  reste du projet) pour charger la vraie page dans un Chromium headless, cliquer les mêmes
+  boutons qu'un joueur, et comparer captures d'écran + `getComputedStyle`/`elementFromPoint`
+  avant/après le correctif. **Règle pour tout futur style spécifique à un écran (CRT, filtre,
+  overlay...)** : ne jamais re-déclarer `position` sur un sélecteur ID plus spécifique que
+  `.screen` à moins de vouloir *vraiment* le changer — `position: absolute` (déjà posé par
+  `.screen`) suffit comme contexte de positionnement pour un `::before`/`::after` en
+  `position: absolute; inset: 0;`, pas besoin de `position: relative` en plus. Et plus
+  généralement : un test qui ne vérifie que l'état JS/DOM (`classList`, variables `appState`)
+  peut passer entièrement alors que l'écran est réellement invisible à l'écran — un bug de ce
+  type ne se révèle qu'en observant le rendu layout réel (capture d'écran ou
+  `getBoundingClientRect()`/`elementFromPoint()` après cascade CSS complète).
+
+- **`startSuperHero()` est `async` (backend optionnel, résolution des données de ville avant
+  construction du mode) sans qu'aucune garde supplémentaire n'ait été nécessaire dans
+  `animate()`** : chaque branche de rendu/`update()` de `animate()` teste déjà
+  `appState === App.X && activeMode` (jamais `appState` seul), et chaque `startXxx()` pose
+  `appState = App.MODE` en tout dernier, après avoir construit `activeMode`. Résultat :
+  pendant l'`await fetchCityData()`, aucune branche ne matche encore, `animate()` ne fait
+  simplement rien ce frame-là (dernier frame affiché reste visible) — comportement déjà sûr
+  par construction. **Ne pas retirer ces gardes** `&& activeMode` en les jugeant redondantes :
+  c'est précisément ce qui rend un futur `startXxx()` asynchrone sans danger pour la boucle de
+  rendu. Voir "Backend optionnel" et `docs/backend.md`.
 
 - **Super-héros — anneau piégé dans un pâté d'immeubles denses** : le tracé du parcours
   d'anneaux (`buildRingCourse` dans `MissionManager.js`) fixe des hauteurs de base "à la main",

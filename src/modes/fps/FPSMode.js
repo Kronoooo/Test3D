@@ -93,6 +93,14 @@ export class FPSMode {
 
     if (this.player.isDead && this.phase === 'playing') {
       this.phase = 'dead';
+      // Le pointer lock (souris capturée, curseur invisible) n'est PAS relâché
+      // automatiquement par le navigateur ici (contrairement à Échap/pause, qui déclenche
+      // ce relâchement au niveau du navigateur lui-même) : la mort ne passe par aucune
+      // touche, seulement par la vie du joueur qui tombe à 0. Sans cet appel explicite, le
+      // curseur reste invisible et figé sur l'écran ÉLIMINÉ qui suit : impossible de voir ou
+      // de cliquer le moindre bouton (RÉESSAYER/LEADERBOARD/MENU), y compris pour rouvrir le
+      // leaderboard — voir CLAUDE.md, "Vue et tir (FPS)".
+      this.player.fpCamera.exitLock();
       this.audio.playerDeathFps();
       this.audio.stopMusic();
       if (this.onGameOver) this.onGameOver({ reason: this.player.deathReason, score: this._computeScore(false) });
@@ -107,6 +115,9 @@ export class FPSMode {
       this._bossDeathTimer += dt;
       if (this._bossDeathTimer > 1.3) {
         this.phase = 'victory';
+        // Même correctif que côté défaite juste au-dessus : relâcher explicitement le
+        // pointer lock, sinon l'écran ZONE SÉCURISÉE hérite du même curseur invisible/figé.
+        this.player.fpCamera.exitLock();
         this.audio.stopMusic();
         this.audio.victory();
         if (this.onVictory) this.onVictory({ score: this._computeScore(true), time: this._finalTime });

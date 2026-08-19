@@ -13,6 +13,13 @@ const RING_PASS_RADIUS = 3.6; // tolérance de passage (un peu plus large que l'
 const RING_TIME_LIMIT = 75;
 const RESCUE_TIME_LIMIT = 60;
 const PICKUP_RADIUS = 4;
+// Garantit une marge d'au moins CLEARANCE au-dessus du plus haut immeuble dans un rayon
+// CHECK_RADIUS autour de chaque anneau (voir buildRingCourse). Promues en constantes de
+// module (au lieu de locales à buildRingCourse) et exportées, avec maxBuildingHeightNear/
+// buildRingCourse, pour que scripts/verify-city-generator.mjs puisse rejouer exactement ce
+// correctif contre des données de ville venant du serveur — voir CLAUDE.md, "Pièges connus".
+export const CLEARANCE = 6;
+export const CHECK_RADIUS = 12;
 
 function mat(color, opts = {}) {
   return new THREE.MeshStandardMaterial({ color, flatShading: true, emissive: color, emissiveIntensity: 0.35, ...opts });
@@ -20,7 +27,7 @@ function mat(color, opts = {}) {
 
 // Hauteur du bâtiment le plus haut dans un rayon donné autour d'un point (utilisé pour
 // garantir un couloir de vol dégagé au-dessus des immeubles, voir buildRingCourse).
-function maxBuildingHeightNear(buildings, x, z, radius) {
+export function maxBuildingHeightNear(buildings, x, z, radius) {
   let maxH = 0;
   for (const b of buildings) {
     const dx = x - b.x;
@@ -36,7 +43,7 @@ function maxBuildingHeightNear(buildings, x, z, radius) {
 // tracé plaçait un anneau en pleine zone dense de gratte-ciels, ce qui piégeait le
 // joueur dans des collisions répétées avant même d'atteindre le premier anneau
 // (confirmé par simulation headless — voir CLAUDE.md, "Pièges connus").
-function buildRingCourse(scene, city) {
+export function buildRingCourse(scene, city) {
   const half = city.cityHalf;
   const points = [
     [-half * 0.7, 8, -half * 0.7],
@@ -50,10 +57,8 @@ function buildRingCourse(scene, city) {
     [-half * 0.6, 12, half * 0.15],
     [-half * 0.2, 6, -half * 0.2],
   ];
-  // Garantit une marge d'au moins 6m au-dessus du plus haut immeuble dans un rayon de
-  // 12m autour de chaque anneau, sans jamais descendre en dessous de la hauteur voulue.
-  const CLEARANCE = 6;
-  const CHECK_RADIUS = 12;
+  // Garantit une marge d'au moins CLEARANCE au-dessus du plus haut immeuble dans un rayon
+  // CHECK_RADIUS autour de chaque anneau, sans jamais descendre en dessous de la hauteur voulue.
   for (const p of points) {
     const nearby = maxBuildingHeightNear(city.buildings, p[0], p[2], CHECK_RADIUS);
     p[1] = Math.max(p[1], nearby + CLEARANCE);

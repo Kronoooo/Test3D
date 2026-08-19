@@ -16,6 +16,8 @@ import { SuperHeroMode } from './modes/superhero/SuperHeroMode.js';
 import { FPSMode } from './modes/fps/FPSMode.js';
 import { LeaderboardStore, GAME_IDS } from './game/Leaderboard.js';
 import { LeaderboardUI } from './ui/LeaderboardUI.js';
+import { fetchCityData } from './net/CityClient.js'; // backend optionnel, voir docs/backend.md
+import { LeaderboardSync } from './net/LeaderboardSync.js';
 
 // --- Coeur partagé entre tous les modes (voir CLAUDE.md, "Architecture multi-mode") ---
 const canvas = document.getElementById('game-canvas');
@@ -30,8 +32,13 @@ const audio = new AudioManager();
 const controlsMenu = new ControlsMenu(keyBindings, input);
 const inputDebug = new InputDebug(input, keyBindings); // panneau F1, voir CLAUDE.md
 const audioMenu = new AudioMenu(audio);
-const leaderboard = new LeaderboardStore();
+// Backend optionnel (voir docs/backend.md) : LeaderboardSync décore LeaderboardStore avec une
+// synchronisation serveur, en gardant EXACTEMENT la même API synchrone — LeaderboardUI n'a
+// besoin d'aucune modification, il continue d'appeler getTop()/submit() sur `leaderboard`
+// comme avant.
+const leaderboard = new LeaderboardSync(new LeaderboardStore());
 const leaderboardUI = new LeaderboardUI(leaderboard, audio);
+leaderboard.pullAll(); // fire-and-forget au démarrage : informe isHighScore() dès que possible
 
 // Petit feedback sonore générique sur tous les boutons de l'UI (menus, écrans de fin...).
 for (const btn of document.querySelectorAll('button')) {
@@ -111,6 +118,14 @@ const restartHoldBar = document.getElementById('restart-hold-bar');
 const restartHoldKeyEl = document.getElementById('restart-hold-key');
 let restartHoldTime = 0;
 let restartArmed = true; // false tant que R reste maintenue après un déclenchement (évite la reprise en boucle)
+
+// Backend optionnel (voir docs/backend.md) : le clic sur SUPER HERO résout désormais les
+// données de ville via un await (réseau ou repli local, voir startSuperHero()) avant de
+// construire le mode — ce petit indicateur couvre ce court instant, jamais plus.
+const heroLoadingIndicator = document.getElementById('hero-loading-indicator');
+function setHeroLoading(isLoading) {
+  heroLoadingIndicator.classList.toggle('hidden', !isLoading);
+}
 
 function hideAllScreens() {
   for (const el of Object.values(screens)) el.classList.add('hidden');
@@ -247,12 +262,25 @@ function startKarting() {
 }
 
 // --- Lancement du mode Super-héros ---
-function startSuperHero() {
+// `async` depuis l'ajout du backend optionnel (voir docs/backend.md) : les données de ville
+// sont résolues (réseau ou repli local, voir src/net/CityClient.js) AVANT de construire
+// SuperHeroMode, qui reste lui-même 100% synchrone en interne (voir SuperHeroMode.js). Sûr par
+// construction pour la boucle de rendu : animate() ne touche `activeMode`/`appState` que via
+// les gardes `appState === App.X && activeMode`, et les deux ne sont affectés qu'en tout
+// dernier ici — pendant l'attente, animate() ne fait simplement rien ce frame-là (voir
+// CLAUDE.md, "Pièges connus"). Tous les appelants existants (bouton menu, retry, replay,
+// restart) fonctionnent sans changement : un listener/dispatch `async` est accepté tel quel.
+async function startSuperHero() {
   disposeActiveMode();
   hideAllScreens();
-  startRunTimer();
+  setHeroLoading(true);
 
-  activeMode = new SuperHeroMode({ camera, canvas, input, audio });
+  const cityData = await fetchCityData(); // jamais d'exception, repli local garanti
+
+  setHeroLoading(false);
+  startRunTimer(); // démarré après résolution : la latence réseau n'entre pas dans le chrono du run
+
+  activeMode = new SuperHeroMode({ camera, canvas, input, audio, cityData });
   activeMode.onFailed = () => {
     hideAllScreens();
     screens.heroFailed.classList.remove('hidden');
@@ -372,6 +400,11 @@ function closeOptions() {
 // l'écran PAUSE — pas au menu principal — pour ne pas abandonner la partie en pause.
 // `leaderboardListBackTarget` retient laquelle des 3 origines a ouvert la liste.
 let leaderboardListBackTarget = 'select'; // 'select' | 'menu' | 'pause'
+// Jeu actuellement affiché par l'écran leaderboard — sert de garde contre une réponse réseau
+// tardive : si le joueur ouvre FPS puis navigue vers Karting avant que le pullRemote('fps') ne
+// réponde, ce dernier ne doit PAS écraser l'écran Karting déjà affiché à sa résolution (voir
+// openLeaderboardList ci-dessous).
+let leaderboardCurrentGameId = null;
 
 const APP_STATE_TO_GAME_ID = {
   [App.ADVENTURE]: 'adventure',
@@ -387,11 +420,22 @@ function openLeaderboardSelect() {
 }
 
 function openLeaderboardList(gameId, backTarget) {
-  leaderboardUI.renderList(gameId);
+  leaderboardUI.renderList(gameId); // rendu local immédiat, jamais d'attente réseau visible
   hideAllScreens();
   screens.leaderboardList.classList.remove('hidden');
   appState = App.LEADERBOARD_LIST;
   leaderboardListBackTarget = backTarget;
+  leaderboardCurrentGameId = gameId;
+
+  // Backend optionnel : rafraîchit ce classement depuis le serveur en arrière-plan, et ne
+  // re-rend que si le joueur regarde TOUJOURS ce même jeu à la résolution (voir la garde
+  // `leaderboardCurrentGameId` plus haut — sans elle, une réponse tardive pour un jeu déjà
+  // quitté écraserait l'écran d'un jeu ouvert entre-temps).
+  leaderboard.pullRemote(gameId).then((changed) => {
+    if (changed && appState === App.LEADERBOARD_LIST && leaderboardCurrentGameId === gameId) {
+      leaderboardUI.renderList(gameId);
+    }
+  });
 }
 
 // Réaffiche l'écran PAUSE sans toucher à `pausedMode`/`pausedAppState` : la partie est

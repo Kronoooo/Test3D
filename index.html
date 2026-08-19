@@ -92,6 +92,13 @@
       <div class="restart-hold-track"><div id="restart-hold-bar"></div></div>
     </div>
 
+    <!-- Indicateur de chargement de la ville (mode super-héros, backend optionnel) — le clic
+         sur SUPER HERO n'est plus instantané le temps de résoudre les données de ville (réseau
+         ou repli local), voir main.js/startSuperHero() et docs/backend.md. -->
+    <div id="hero-loading-indicator" class="hidden">
+      <span>CHARGEMENT DE LA VILLE...</span>
+    </div>
+
     <!-- HUD mode Aventure -->
     <div id="hud" class="hidden">
       <div class="hud-top-left">
