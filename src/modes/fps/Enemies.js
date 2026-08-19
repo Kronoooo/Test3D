@@ -1,6 +1,24 @@
 import * as THREE from 'three';
 import { isWallBlocked } from '../../game/Collision.js';
 
+// Projectile de l'ennemi "ranged" (voir _fireProjectile/_updateProjectiles plus bas) : même
+// patron que FPSBoss._fireProjectile/_updateProjectiles (Boss.js) — un mesh + PointLight
+// mis à jour à la main, purgé de la scène à l'impact/expiration/mur. Contrairement au boss,
+// géométrie/matériau sont des SINGLETONS de module (comme `MATS` dans FPSLevel.js) plutôt
+// que recréés à chaque tir : un seul ennemi "ranged" existe dans ce niveau (voir
+// FPSLevel.js, enemySpawns) donc pas de souci de volume, et ça évite tout besoin de
+// dispose() par tir (voir CLAUDE.md, "Points importants Three.js" — un objet détaché de la
+// scène en cours de partie doit disposer ses propres ressources, sauf s'il n'en a jamais eu
+// besoin de dédiées). Corrige le bug d'origine : l'ennemi "ranged" infligeait des dégâts
+// (`attackLanded`) sans AUCUN mesh de projectile — le joueur ne voyait jamais d'où venait le
+// coup (voir CLAUDE.md, section FPS, et la demande utilisateur "laser invisible").
+const RANGED_PROJECTILE_SPEED = 20;
+const RANGED_PROJECTILE_RADIUS = 0.4; // rayon de collision contre le joueur — proche du rayon visuel du bolt, voir CLAUDE.md "hitbox cohérente"
+const RANGED_BOLT_LENGTH = 0.85;
+const RANGED_BOLT_COLOR = 0xff5040; // même couleur que l'oeil de l'ennemi (buildRangedMesh) : le joueur associe le bolt à sa source
+const rangedBoltGeometry = new THREE.CylinderGeometry(0.045, 0.1, RANGED_BOLT_LENGTH, 6); // axe Y par défaut, orienté par quaternion au tir
+const rangedBoltMaterial = new THREE.MeshBasicMaterial({ color: RANGED_BOLT_COLOR }); // non affecté par l'éclairage : reste vif/lisible même dans un couloir sombre
+
 // Ennemis du mode FPS : 3 types (mêlée, distance, lourd), FSM simple partagée —
 // idle -> detection -> chase -> attack -> hurt -> death — comme demandé (pas de
 // pathfinding complexe). Réutilise `isWallBlocked` de Collision.js pour que les ennemis
@@ -55,6 +73,13 @@ function buildRangedMesh() {
   const eye = new THREE.Mesh(new THREE.SphereGeometry(0.14, 8, 8), eyeMat);
   eye.position.set(0, 0, 0.3);
   g.add(eye);
+  // Télégraphe visuel du tir (voir update()/ATTACK) : intensité pilotée à 0 au repos, montée
+  // pendant le windup d'attaque pour que le joueur voie "charger" l'oeil avant l'impact —
+  // même patron que le flash de museau des armes (Weapons.js, `flash.intensity =
+  // recoilAmount * 6`), pas un minuteur séparé.
+  const chargeLight = new THREE.PointLight(0xff5040, 0, 3.2);
+  chargeLight.position.copy(eye.position);
+  g.add(chargeLight);
   const spikeMat = mat(0x1c3a4a);
   const spikes = [];
   for (let i = 0; i < 6; i++) {
@@ -68,7 +93,7 @@ function buildRangedMesh() {
   }
   g.position.y = 1.3; // flotte
   g.traverse((o) => { if (o.isMesh) o.castShadow = true; });
-  return { group: g, eye, spikes, hitboxRadius: 0.45, hitboxHeight: 0.9, floats: true };
+  return { group: g, eye, spikes, chargeLight, hitboxRadius: 0.45, hitboxHeight: 0.9, floats: true };
 }
 
 function buildHeavyMesh() {
@@ -125,6 +150,7 @@ const TYPE_CONFIG = {
 export class FPSEnemy {
   constructor(scene, type, position) {
     const cfg = TYPE_CONFIG[type];
+    this.scene = scene; // requis pour spawner/purger les projectiles du type "ranged" (voir _fireProjectile)
     this.type = type;
     this.cfg = cfg;
     this.position = position.clone();
@@ -135,6 +161,7 @@ export class FPSEnemy {
     this.state = State.IDLE;
     this.stateTimer = 0;
     this.animTime = Math.random() * 10;
+    this.projectiles = []; // seul le type "ranged" en spawne, mais gardé générique (comme FPSBoss.projectiles)
 
     const built = cfg.build();
     this.parts = built;
@@ -185,6 +212,60 @@ export class FPSEnemy {
     return RAYCASTER.intersectObjects(occluders, false).length === 0;
   }
 
+  // Tire un bolt visible vers le joueur (type "ranged" uniquement) — même patron que
+  // FPSBoss._fireProjectile (Boss.js) : mesh + PointLight, mis à jour dans
+  // _updateProjectiles, PAS de dégâts instantanés ici (contrairement à l'ancien
+  // `attackLanded` du mêlée/lourd, qui reste un contact immédiat cohérent avec leur portée
+  // de 1.5-2.1m). Origine approximative au niveau du corps flottant (comme le boss ignore
+  // sa propre orientation pour l'origine de ses canons) : suffisant, l'écart est de
+  // quelques cm sur un ennemi déjà petit.
+  _fireProjectile(playerPosition) {
+    const origin = this.position.clone().add(new THREE.Vector3(0, 1.3, 0));
+    const target = playerPosition.clone().add(new THREE.Vector3(0, 1.4, 0));
+    const dir = target.sub(origin).normalize();
+    const bolt = new THREE.Mesh(rangedBoltGeometry, rangedBoltMaterial);
+    bolt.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir); // aligne l'axe long du cylindre (Y) sur la trajectoire
+    bolt.position.copy(origin);
+    this.scene.add(bolt);
+    const light = new THREE.PointLight(RANGED_BOLT_COLOR, 1.6, 4.5);
+    bolt.add(light); // suit le bolt automatiquement (enfant), pas de code de suivi séparé
+    this.projectiles.push({
+      mesh: bolt,
+      position: bolt.position,
+      velocity: dir.clone().multiplyScalar(RANGED_PROJECTILE_SPEED),
+      life: 2.5,
+      damage: this.cfg.attackDamage,
+    });
+  }
+
+  // Fait avancer les bolts en vol et renvoie les impacts sur le joueur ce frame (FPSMode
+  // applique les dégâts) — même patron centralisateur que FPSBoss._updateProjectiles.
+  // Purge aussi (sans dégâts) une fois l'ennemi mort, comme le boss : un bolt déjà tiré ne
+  // laisse jamais de mesh orphelin en scène après la mort de son tireur (voir removeFPSEnemy
+  // pour le cas où l'ennemi est retiré avant l'expiration naturelle du bolt).
+  _updateProjectiles(dt, solids, playerPosition, playerIsDead) {
+    const hits = [];
+    for (const p of this.projectiles) {
+      p.position.addScaledVector(p.velocity, dt);
+      p.life -= dt;
+      let dead = p.life <= 0;
+      if (!dead && !playerIsDead) {
+        const dx = p.position.x - playerPosition.x;
+        const dy = p.position.y - (playerPosition.y + 1.2);
+        const dz = p.position.z - playerPosition.z;
+        if (dx * dx + dy * dy + dz * dz < RANGED_PROJECTILE_RADIUS * RANGED_PROJECTILE_RADIUS) {
+          hits.push({ damage: p.damage, point: p.position.clone() });
+          dead = true;
+        }
+      }
+      if (!dead && isWallBlocked(solids, p.position.x, p.position.z, p.position.y, 0.5)) dead = true;
+      p.dead = dead;
+    }
+    for (const p of this.projectiles.filter((p) => p.dead)) this.scene.remove(p.mesh);
+    this.projectiles = this.projectiles.filter((p) => !p.dead);
+    return hits;
+  }
+
   // Retourne true si une attaque de mêlée "atterrit" ce frame (FPSMode applique les
   // dégâts au joueur) — laissé à l'appelant pour rester cohérent avec le patron
   // checkAttackHit/checkPlayerHit du mode aventure (Enemies.js).
@@ -194,7 +275,10 @@ export class FPSEnemy {
       const s = Math.max(0, 1 - this.stateTimer * 1.6);
       this.mesh.scale.setScalar(s);
       this.mesh.rotation.y += dt * 2;
-      return { attackLanded: false, removeNow: this.stateTimer > 0.7 };
+      // Purge les bolts déjà en vol sans dégâts (le joueur ne peut plus être touché par un
+      // tireur mort) — même choix assumé que FPSBoss.update() sur son propre dead-branch.
+      this._updateProjectiles(dt, solids, playerPosition, true);
+      return { attackLanded: false, projectileHits: [], removeNow: this.stateTimer > 0.7 };
     }
 
     this.animTime += dt;
@@ -203,6 +287,7 @@ export class FPSEnemy {
     toPlayer.y = 0;
     const dist = toPlayer.length();
     let attackLanded = false;
+    let firedRanged = false; // vrai seulement la frame où _fireProjectile() vient d'être appelé — signal pour le son (FPSMode)
 
     if (this.state === State.HURT) {
       this.mesh.position.y = this.position.y + (this.parts.floats ? 1.3 : 0) + Math.sin(this.animTime * 30) * 0.04;
@@ -230,7 +315,18 @@ export class FPSEnemy {
     } else if (this.state === State.ATTACK) {
       if (this.stateTimer > this.cfg.attackWindup && this.stateTimer < this.cfg.attackWindup + 0.05) {
         const stillInRange = dist <= this.cfg.attackRadius + 0.6 && dist >= (this.cfg.minRange || 0) - 0.6;
-        if (stillInRange && (this.type !== 'ranged' || this._hasLineOfSight(playerPosition, occluders))) attackLanded = true;
+        const hasLos = this.type !== 'ranged' || this._hasLineOfSight(playerPosition, occluders);
+        if (stillInRange && hasLos) {
+          // "ranged" tire un bolt visible et suivi (voir _fireProjectile/_updateProjectiles) ;
+          // mêlée/lourd restent un contact immédiat (portée 1.5-2.1m, pas de projectile à
+          // faire voyager — voir CLAUDE.md, section FPS).
+          if (this.type === 'ranged') {
+            this._fireProjectile(playerPosition);
+            firedRanged = true;
+          } else {
+            attackLanded = true;
+          }
+        }
       }
       if (this.stateTimer > this.cfg.attackCooldown) {
         this.state = dist <= this.cfg.attackRadius ? State.ATTACK : State.CHASE;
@@ -248,9 +344,23 @@ export class FPSEnemy {
       this.mesh.scale.setScalar(1);
     }
 
+    // Télégraphe du tir "ranged" (voir buildRangedMesh/CLAUDE.md point 6, "PRÉPARATION avant
+    // TIR") : l'oeil monte en intensité pendant le windup (le joueur voit l'ennemi "charger"
+    // avant que le bolt ne parte), puis retombe une fois le tir déclenché — pas de minuteur
+    // séparé, piloté directement par `stateTimer` comme le reste de la FSM.
+    if (this.type === 'ranged' && this.parts.chargeLight) {
+      if (this.state === State.ATTACK && this.stateTimer <= this.cfg.attackWindup) {
+        this.parts.chargeLight.intensity = (this.stateTimer / Math.max(0.05, this.cfg.attackWindup)) * 2.4;
+      } else {
+        this.parts.chargeLight.intensity = Math.max(0, this.parts.chargeLight.intensity - dt * 5);
+      }
+    }
+
     this.hitbox.position.set(this.position.x, this.position.y + this.parts.hitboxHeight / 2 + (this.parts.floats ? 1.3 : 0), this.position.z);
 
-    return { attackLanded, removeNow: false, damage: this.cfg.attackDamage };
+    const projectileHits = this._updateProjectiles(dt, solids, playerPosition, playerIsDead);
+
+    return { attackLanded, firedRanged, projectileHits, removeNow: false, damage: this.cfg.attackDamage };
   }
 }
 
@@ -261,6 +371,13 @@ export function spawnFPSEnemies(scene, enemySpawns) {
 export function removeFPSEnemy(scene, enemy) {
   scene.remove(enemy.mesh);
   scene.remove(enemy.hitbox);
+  // Bolts encore en vol au moment où l'ennemi est retiré (mort ~0.7s plus tôt, voir
+  // removeNow) : géométrie/matériau sont des singletons de module (jamais dispose()), donc
+  // seul le detach de la scène est nécessaire ici — sans ça, un bolt tiré juste avant la
+  // mort de son tireur resterait accroché en scène indéfiniment (orphelin, plus jamais
+  // traversé par aucune boucle d'update — voir CLAUDE.md, "Points importants Three.js").
+  for (const p of enemy.projectiles) scene.remove(p.mesh);
+  enemy.projectiles = [];
   enemy.mesh.traverse((o) => {
     if (o.geometry) o.geometry.dispose();
     if (o.material) o.material.dispose();

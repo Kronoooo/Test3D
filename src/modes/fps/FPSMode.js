@@ -373,6 +373,17 @@ export class FPSMode {
       if (result.attackLanded) {
         this.player.takeDamage(result.damage);
       }
+      if (result.firedRanged) this.audio.enemyRangedFire();
+      // Impact du bolt "ranged" (voir Enemies.js, _updateProjectiles) : dégâts + burst de
+      // particules à l'endroit réel du contact, même couleur que le bolt — le joueur voit
+      // clairement CE qui vient de le toucher (voir CLAUDE.md, demande "le joueur comprend
+      // la source des dégâts"). Le kick caméra + le son de dégâts génériques
+      // (`FPSPlayer.takeDamage`/`update()`) s'appliquent déjà automatiquement, comme pour
+      // toute autre source de dégâts (mêlée, lourd, danger au sol, boss).
+      for (const hit of result.projectileHits) {
+        this.player.takeDamage(hit.damage);
+        this.particles.burst(hit.point, 0xff5040, 8, { speed: 3 });
+      }
       if (result.removeNow) toRemove.push(enemy);
     }
     if (toRemove.length > 0) {

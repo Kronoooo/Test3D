@@ -233,6 +233,15 @@ export class AudioManager {
     this._sweep(260, 60, 0.35, 'sawtooth', 0.15);
   }
 
+  // Tir de l'ennemi "ranged" (bolt visible, voir Enemies.js _fireProjectile) : signal audio
+  // synchronisé avec le tir lui-même (pas le windup, déjà signalé visuellement par la
+  // montée d'intensité de l'oeil) — voir CLAUDE.md point 6, "TIR" dans la séquence
+  // ANIMATION -> TIR -> IMPACT.
+  enemyRangedFire() {
+    this._sweep(700, 1600, 0.12, 'sawtooth', 0.11);
+    this._noiseHit(0.05, 0.06, 2000, 'highpass');
+  }
+
   playerHurt() {
     this._tone(180, 0.12, 'sawtooth', 0.14);
   }

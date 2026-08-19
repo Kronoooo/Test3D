@@ -329,7 +329,15 @@ pour un prototype : voir `docs/architecture.md`.
   `idle → chase → attack → hurt → death`, pas de pathfinding (poursuite directe avec glissement le
   long des murs via `isWallBlocked`, même patron que le joueur). Seul le type `ranged` vérifie la
   ligne de vue (`_hasLineOfSight`, raycast) avant d'attaquer, vu sa portée qui traverserait
-  plusieurs salles sans ça ; mêlée/lourd n'attaquent qu'au contact.
+  plusieurs salles sans ça ; mêlée/lourd n'attaquent qu'au contact. `ranged` est le seul des trois
+  à ne PAS infliger ses dégâts au moment du windup : il tire un vrai bolt visible
+  (`_fireProjectile`/`_updateProjectiles`, même patron mesh+PointLight mis à jour à la main que
+  `FPSBoss` — voir plus bas) qui vole jusqu'au joueur et n'inflige de dégâts qu'à l'impact réel ;
+  mêlée/lourd restent un contact instantané (`attackLanded`), leur portée (1.5-2.1m) ne justifiant
+  pas de projectile. Le windup (déjà commun aux 3 types, pulse d'échelle du mesh) est renforcé
+  pour `ranged` par une `PointLight` sur l'oeil qui monte en intensité pendant la charge — un
+  ennemi "invisible dans le noir qui inflige des dégâts sans prévenir" a été un bug trouvé et
+  corrigé, voir "Pièges connus".
 - **Dégâts/armure** : `FPSPlayer.takeDamage` fait absorber ~66% des dégâts par l'armure tant qu'il
   en reste (convention FPS classique), le reste réduit la vie. Chute mortelle : dégâts si vitesse
   verticale à l'atterrissage sous `FALL_DAMAGE_THRESHOLD`, mort immédiate sous `VOID_DEATH_Y`
@@ -768,3 +776,37 @@ toute modification :
   dynamiquement par-dessus un écran existant : préférer un drapeau explicite à
   `stopPropagation()`/`stopImmediatePropagation()` dès que les deux listeners ne sont pas
   enregistrés au même moment.
+- **FPS — spawn face à un mur, à cause d'une convention de cap copiée du mauvais mode** :
+  `FPSLevel.js` fixait `startYaw = Math.PI` avec le commentaire "face -Z, vers le couloir" —
+  raisonnement copié de la convention `forward(yaw) = (sin yaw, cos yaw)` des 3 modes à
+  `ThirdPersonCamera` (où yaw=π regarde bien vers -Z). Mais `FirstPersonCamera` pilote
+  `camera.rotation` directement plutôt que via `lookAt()` (voir "Vue et tir (FPS)") et a sa
+  PROPRE formule, `forward(yaw) = (-sin yaw, -cos yaw)` — sous cette formule, yaw=π regarde
+  vers **+Z**, pas -Z. Résultat : le joueur spawnait face au mur du fond de la salle de
+  départ (à peine ~2m derrière lui), dos à l'unique couloir ouvert (~8m devant) — obligé de
+  pivoter à 180° pour comprendre où aller. Corrigé en mettant `startYaw = 0` (vérifié par
+  raycast headless contre la géométrie réelle du niveau après `scene.updateMatrixWorld(true)` :
+  couloir ouvert sur 36m dans l'axe du regard, mur à 1.8m dans le dos — voir méthode de
+  simulation headless plus haut). Piège à retenir : un commentaire qui semble juste ("face
+  -Z") peut cacher un yaw numériquement faux si la formule cap->forward n'est pas celle du
+  bon fichier — toujours vérifier contre la formule RÉELLE de la caméra concernée
+  (`FirstPersonCamera.forward`, pas celle de `Player.js`/`Kart.js`/`Hero.js`) avant de fixer
+  un yaw de spawn, ici comme pour tout futur point de spawn/checkpoint orienté en FPS.
+- **FPS — l'ennemi "ranged" infligeait des dégâts sans aucun visuel de projectile** : son
+  attaque à distance ne posait qu'un flag `attackLanded` (dégâts instantanés, comme le
+  mêlée/lourd) sans jamais créer de mesh — le joueur perdait de la vie sans voir la source du
+  coup. Corrigé en lui donnant un vrai système de projectile (`_fireProjectile`/
+  `_updateProjectiles` dans `Enemies.js`), calqué sur celui de `FPSBoss` (`Boss.js`, même
+  patron mesh+PointLight mis à jour à la main, purgé à l'impact/l'expiration/le mur) plutôt
+  que réinventé : un bolt cylindrique (couleur de l'oeil de l'ennemi, pour que le joueur
+  associe visuellement le tir à sa source), une lumière au propre du télégraphe déjà présent
+  (le pulse d'échelle du windup, voir FSM partagée) renforcé par une `PointLight` sur l'oeil
+  qui monte en intensité pendant le windup. Géométrie/matériau du bolt sont des singletons de
+  module (pas recréés par tir, comme `MATS` dans `FPSLevel.js`) — seul le mesh est
+  ajouté/retiré de la scène, donc pas de `dispose()` par tir nécessaire ; en revanche
+  `removeFPSEnemy` doit explicitement retirer les bolts encore en vol d'un ennemi tué avant
+  l'expiration naturelle de son tir (sinon orphelins, jamais revisités par aucune boucle
+  d'update une fois l'ennemi disparu — voir "Points importants Three.js"). Vérifié par
+  simulation headless (tir déclenché, bolt visible en scène, trajectoire jusqu'à l'impact à
+  <0.6m de la vraie cible du hit-test, nettoyage scène après impact ET après retrait
+  prématuré de l'ennemi) plutôt qu'à la relecture seule.

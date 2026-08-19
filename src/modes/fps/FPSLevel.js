@@ -247,7 +247,14 @@ export function buildFPSLevel(scene) {
   wallSeg(3.5, START.z0, 3, WALL_T, 0);
   addLight(group, 0xfff2c0, 0, 3.5, 0, 1.4, 14);
   const startPosition = new THREE.Vector3(0, 0, 3);
-  const startYaw = Math.PI; // face -Z, vers le couloir
+  // `FirstPersonCamera` ne suit pas la convention forward(yaw)=(sin yaw, cos yaw) des 3
+  // autres modes (elle pilote camera.rotation directement plutôt que via lookAt(), voir
+  // CLAUDE.md "Vue et tir (FPS)") : sa formule réelle est forward(yaw)=(-sin yaw,-cos yaw),
+  // donc yaw=0 (pas Math.PI) regarde vers -Z. Vérifié contre `camera.matrixWorld` — voir
+  // FirstPersonCamera.js. Avec Math.PI ici, le joueur spawnait face au mur du fond (à peine
+  // 2m derrière lui) plutôt que vers le couloir (8m devant, voir START/C1 plus haut) : bug
+  // de spawn trouvé et corrigé (voir CLAUDE.md, "Pièges connus").
+  const startYaw = 0; // face -Z, vers l'ouverture x:[-2,2] du mur sud -> couloir 1
 
   // ==========================================================================
   // COULOIR 1 : DÉPART -> SALLE A
