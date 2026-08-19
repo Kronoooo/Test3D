@@ -364,14 +364,21 @@ function closeOptions() {
 // navigation que OPTIONS -> CONTRÔLES, voir CLAUDE.md section Leaderboard). Les boutons
 // LEADERBOARD des écrans de fin de partie sautent directement la sélection (le jeu est déjà
 // connu) et reviennent au menu depuis la liste plutôt qu'à l'écran de fin déjà quitté.
-let leaderboardListFromSelect = true;
+//
+// Troisième origine possible depuis cette correction : le menu PAUSE (voir CLAUDE.md,
+// "Pièges connus" — avant cette correction, il n'existait tout simplement aucun chemin pour
+// ouvrir le leaderboard pendant une partie en cours). Dans ce cas la liste s'ouvre directement
+// sur le jeu en cours (même patron que les écrans de fin) mais "← RETOUR" doit ramener à
+// l'écran PAUSE — pas au menu principal — pour ne pas abandonner la partie en pause.
+// `leaderboardListBackTarget` retient laquelle des 3 origines a ouvert la liste.
+let leaderboardListBackTarget = 'select'; // 'select' | 'menu' | 'pause'
 
-function goToMenuScreen() {
-  hideAllScreens();
-  screens.menu.classList.remove('hidden');
-  appState = App.MENU;
-  refreshTitleHint();
-}
+const APP_STATE_TO_GAME_ID = {
+  [App.ADVENTURE]: 'adventure',
+  [App.KARTING]: 'karting',
+  [App.SUPERHERO]: 'superhero',
+  [App.FPS]: 'fps',
+};
 
 function openLeaderboardSelect() {
   hideAllScreens();
@@ -379,30 +386,53 @@ function openLeaderboardSelect() {
   appState = App.LEADERBOARD_SELECT;
 }
 
-function openLeaderboardList(gameId, fromSelect) {
+function openLeaderboardList(gameId, backTarget) {
   leaderboardUI.renderList(gameId);
   hideAllScreens();
   screens.leaderboardList.classList.remove('hidden');
   appState = App.LEADERBOARD_LIST;
-  leaderboardListFromSelect = fromSelect;
+  leaderboardListBackTarget = backTarget;
 }
 
-document.getElementById('btn-leaderboard-select-back').addEventListener('click', goToMenuScreen);
+// Réaffiche l'écran PAUSE sans toucher à `pausedMode`/`pausedAppState` : la partie est
+// restée en pause (gameplay arrêté, musique suspendue, aucun update() appelé, voir
+// togglePause()) pendant toute la consultation du leaderboard — on remet juste l'overlay
+// visible, exactement l'inverse d'ouvrir le leaderboard depuis la pause.
+function returnToPauseScreen() {
+  hideAllScreens();
+  screens.pause.classList.remove('hidden');
+  appState = App.PAUSE;
+}
+
+// btn-leaderboard-select-back : passe par goToMenu() (pas un simple changement d'écran) pour
+// garantir dispose() + arrêt musique même si la sélection a été atteinte après une partie
+// laissée non nettoyée — voir CLAUDE.md, section Leaderboard / Pièges connus pour le bug que
+// ça corrige (scène et musique orphelines après LEADERBOARD -> ← RETOUR).
+document.getElementById('btn-leaderboard-select-back').addEventListener('click', goToMenu);
 for (const gameId of GAME_IDS) {
-  document.getElementById(`btn-leaderboard-${gameId}`).addEventListener('click', () => openLeaderboardList(gameId, true));
+  document.getElementById(`btn-leaderboard-${gameId}`).addEventListener('click', () => openLeaderboardList(gameId, 'select'));
 }
 document.getElementById('btn-leaderboard-list-back').addEventListener('click', () => {
-  if (leaderboardListFromSelect) openLeaderboardSelect();
-  else goToMenuScreen();
+  if (leaderboardListBackTarget === 'select') openLeaderboardSelect();
+  else if (leaderboardListBackTarget === 'pause') returnToPauseScreen();
+  else goToMenu();
 });
 
-document.getElementById('btn-gameover-leaderboard').addEventListener('click', () => openLeaderboardList('adventure', false));
-document.getElementById('btn-victory-leaderboard').addEventListener('click', () => openLeaderboardList('adventure', false));
-document.getElementById('btn-race-leaderboard').addEventListener('click', () => openLeaderboardList('karting', false));
-document.getElementById('btn-hero-failed-leaderboard').addEventListener('click', () => openLeaderboardList('superhero', false));
-document.getElementById('btn-hero-complete-leaderboard').addEventListener('click', () => openLeaderboardList('superhero', false));
-document.getElementById('btn-fps-gameover-leaderboard').addEventListener('click', () => openLeaderboardList('fps', false));
-document.getElementById('btn-fps-victory-leaderboard').addEventListener('click', () => openLeaderboardList('fps', false));
+document.getElementById('btn-gameover-leaderboard').addEventListener('click', () => openLeaderboardList('adventure', 'menu'));
+document.getElementById('btn-victory-leaderboard').addEventListener('click', () => openLeaderboardList('adventure', 'menu'));
+document.getElementById('btn-race-leaderboard').addEventListener('click', () => openLeaderboardList('karting', 'menu'));
+document.getElementById('btn-hero-failed-leaderboard').addEventListener('click', () => openLeaderboardList('superhero', 'menu'));
+document.getElementById('btn-hero-complete-leaderboard').addEventListener('click', () => openLeaderboardList('superhero', 'menu'));
+document.getElementById('btn-fps-gameover-leaderboard').addEventListener('click', () => openLeaderboardList('fps', 'menu'));
+document.getElementById('btn-fps-victory-leaderboard').addEventListener('click', () => openLeaderboardList('fps', 'menu'));
+
+// Bouton LEADERBOARD du menu pause (voir plus haut) : ouvre directement le classement du
+// jeu actuellement en pause, "← RETOUR" ramène à la pause (pas au menu) — voir
+// returnToPauseScreen(). C'est le correctif du bug rapporté : avant, ce bouton n'existait
+// tout simplement pas.
+document.getElementById('btn-pause-leaderboard').addEventListener('click', () => {
+  openLeaderboardList(APP_STATE_TO_GAME_ID[pausedAppState] || 'adventure', 'pause');
+});
 
 // --- Boutons : fin de partie (aventure) ---
 document.getElementById('btn-retry').addEventListener('click', startAdventure);

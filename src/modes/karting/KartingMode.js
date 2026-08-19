@@ -70,6 +70,10 @@ export class KartingMode {
   }
 
   update(dt) {
+    // Garde de fin de course : sans elle, karts/IA continuaient d'être simulés indéfiniment
+    // derrière l'écran de résultats une fois la course terminée (les 3 autres modes ont
+    // chacun ce même garde-fou en tête d'update(), voir AdventureMode/SuperHeroMode/FPSMode).
+    if (this.phase === 'finished') return;
     if (this.phase === 'countdown') {
       const wasPositive = this.countdownTimer > 0;
       this.countdownTimer -= dt;
