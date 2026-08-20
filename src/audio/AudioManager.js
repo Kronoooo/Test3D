@@ -54,6 +54,16 @@ export class AudioManager {
     return this.ctx;
   }
 
+  // Accès direct au AudioContext partagé + à son bus musique (voir RhythmClock.js, mode
+  // Rythme) : contrairement aux autres modes, qui ne font que déclencher des SFX/la musique
+  // via les méthodes de cette classe, le mode Rythme a besoin de lire `ctx.currentTime`
+  // lui-même (horloge de jugement des notes, voir CLAUDE.md "Mode Rythme") et de brancher sa
+  // propre lecture audio (AudioBufferSourceNode, pas MusicEngine) sur le même bus volume
+  // "Musique" que les 4 autres modes plutôt que d'en créer un troisième séparé.
+  getContext() {
+    return this._ensureContext();
+  }
+
   setMusicVolume(v) {
     this.musicVolume = Math.max(0, Math.min(1, v));
     if (this.musicGainNode) this.musicGainNode.gain.value = this.musicVolume;

@@ -13,12 +13,13 @@
     <!-- Menu principal -->
     <div id="screen-menu" class="screen">
       <h1 class="title-glow">ARCADE ADVENTURE</h1>
-      <p class="subtitle">Quatre jeux rétro low-poly en un : plateforme, karting, super-héros &amp; FPS</p>
+      <p class="subtitle">Cinq jeux rétro low-poly en un : plateforme, karting, super-héros, FPS &amp; rythme</p>
       <div class="menu-buttons">
         <button id="btn-mode-adventure">AVENTURE</button>
         <button id="btn-mode-karting">KARTING</button>
         <button id="btn-mode-superhero">SUPER HERO</button>
         <button id="btn-mode-fps">FPS</button>
+        <button id="btn-mode-rhythm">RHYTHM</button>
         <button id="btn-leaderboard" class="btn-secondary">LEADERBOARD</button>
         <button id="btn-options" class="btn-secondary">OPTIONS</button>
       </div>
@@ -56,6 +57,97 @@
           <span class="track-select-subtitle">Grande finale — ville la nuit</span>
         </button>
         <button id="btn-track-select-back" class="btn-secondary">← RETOUR</button>
+      </div>
+    </div>
+
+    <!-- Ecran RHYTHM SELECT : une carte par chanson, 3 boutons de difficulté chacune (voir
+         src/ui/RhythmSongSelect.js) + calibration AUDIO OFFSET / INPUT OFFSET. -->
+    <div id="screen-rhythm-select" class="screen hidden">
+      <h1 class="title-glow arcade-title">RHYTHM SELECT</h1>
+      <p class="subtitle">Choisis une chanson et une difficulté</p>
+      <div id="rhythm-song-list" class="rhythm-song-list"></div>
+      <div class="rhythm-calibration">
+        <div class="rhythm-calibration-row">
+          <span>AUDIO OFFSET</span>
+          <button id="rhythm-audio-offset-minus" class="btn-secondary rhythm-offset-btn">−</button>
+          <span id="rhythm-audio-offset-value" class="rhythm-offset-value">0 MS</span>
+          <button id="rhythm-audio-offset-plus" class="btn-secondary rhythm-offset-btn">+</button>
+        </div>
+        <div class="rhythm-calibration-row">
+          <span>INPUT OFFSET</span>
+          <button id="rhythm-input-offset-minus" class="btn-secondary rhythm-offset-btn">−</button>
+          <span id="rhythm-input-offset-value" class="rhythm-offset-value">0 MS</span>
+          <button id="rhythm-input-offset-plus" class="btn-secondary rhythm-offset-btn">+</button>
+        </div>
+      </div>
+      <div class="options-menu">
+        <button id="btn-rhythm-select-back" class="btn-secondary">← RETOUR</button>
+      </div>
+    </div>
+
+    <!-- HUD mode Rythme -->
+    <div id="rhythm-hud" class="hidden">
+      <div id="rhythm-song-title" class="rhythm-song-title-hud"></div>
+      <div class="rhythm-hud-top-left">
+        <span class="run-stat-label">SCORE</span>
+        <span id="rhythm-score" class="rhythm-score-value">0</span>
+      </div>
+      <div class="rhythm-hud-top-right">
+        <span class="run-stat-label">ACCURACY</span>
+        <span id="rhythm-accuracy" class="rhythm-accuracy-value">100.0%</span>
+      </div>
+      <div id="rhythm-combo-wrap" class="rhythm-combo-wrap hidden">
+        <span id="rhythm-combo" class="rhythm-combo-value">0</span>
+        <span class="rhythm-combo-label">COMBO</span>
+      </div>
+      <div id="rhythm-judgment" class="rhythm-judgment-text hidden"></div>
+      <div id="rhythm-countdown" class="rhythm-countdown hidden">3</div>
+      <div class="rhythm-life-track"><div id="rhythm-life-fill" class="rhythm-life-fill"></div></div>
+      <div class="rhythm-progress-track"><div id="rhythm-progress-fill" class="rhythm-progress-fill"></div></div>
+    </div>
+
+    <!-- Ecran fin de chanson (mode Rythme, réussite) -->
+    <div id="screen-rhythm-results" class="screen hidden">
+      <h1 class="title-glow victory">SONG COMPLETE</h1>
+      <p id="rhythm-results-rank" class="rhythm-rank">S</p>
+      <div class="run-stats">
+        <div class="run-stat">
+          <span class="run-stat-label">SCORE</span>
+          <span class="run-stat-value" id="rhythm-results-score">0</span>
+        </div>
+        <div class="run-stat">
+          <span class="run-stat-label">ACCURACY</span>
+          <span class="run-stat-value" id="rhythm-results-accuracy">0%</span>
+        </div>
+        <div class="run-stat">
+          <span class="run-stat-label">MAX COMBO</span>
+          <span class="run-stat-value" id="rhythm-results-combo">0</span>
+        </div>
+      </div>
+      <div class="run-stats rhythm-results-counts">
+        <div class="run-stat"><span class="run-stat-label">PERFECT</span><span class="run-stat-value" id="rhythm-results-perfect">0</span></div>
+        <div class="run-stat"><span class="run-stat-label">GREAT</span><span class="run-stat-value" id="rhythm-results-great">0</span></div>
+        <div class="run-stat"><span class="run-stat-label">GOOD</span><span class="run-stat-value" id="rhythm-results-good">0</span></div>
+        <div class="run-stat"><span class="run-stat-label">MISS</span><span class="run-stat-value" id="rhythm-results-miss">0</span></div>
+      </div>
+      <div class="options-menu">
+        <button id="btn-rhythm-retry">RETRY</button>
+        <button id="btn-rhythm-next" class="btn-secondary">NEXT SONG</button>
+        <button id="btn-rhythm-results-leaderboard" class="btn-secondary">LEADERBOARD</button>
+        <button id="btn-rhythm-results-select" class="btn-secondary">SONG SELECT</button>
+        <button id="btn-rhythm-results-menu" class="btn-secondary">MAIN MENU</button>
+      </div>
+    </div>
+
+    <!-- Ecran fin de chanson (mode Rythme, vie à zéro) -->
+    <div id="screen-rhythm-gameover" class="screen hidden">
+      <h1 class="title-glow gameover">GAME OVER</h1>
+      <p id="rhythm-gameover-stats" class="subtitle"></p>
+      <div class="options-menu">
+        <button id="btn-rhythm-gameover-retry">RETRY</button>
+        <button id="btn-rhythm-gameover-leaderboard" class="btn-secondary">LEADERBOARD</button>
+        <button id="btn-rhythm-gameover-select" class="btn-secondary">SONG SELECT</button>
+        <button id="btn-rhythm-gameover-menu" class="btn-secondary">MAIN MENU</button>
       </div>
     </div>
 
@@ -369,6 +461,7 @@
         <button id="btn-leaderboard-karting-open">KARTING</button>
         <button id="btn-leaderboard-superhero">SUPER-HÉROS</button>
         <button id="btn-leaderboard-fps">FPS</button>
+        <button id="btn-leaderboard-rhythm-open">RHYTHM</button>
         <button id="btn-leaderboard-select-back" class="btn-secondary">← RETOUR</button>
       </div>
     </div>
@@ -381,6 +474,29 @@
         <button id="btn-leaderboard-karting-track2">CIRCUIT 2 — MONTAGNE</button>
         <button id="btn-leaderboard-karting-track3">CIRCUIT 3 — NOCTURNE</button>
         <button id="btn-leaderboard-karting-select-back" class="btn-secondary">← RETOUR</button>
+      </div>
+    </div>
+
+    <!-- Sous-écran Leaderboard : sélection de la chanson (mode Rythme, voir CLAUDE.md "Mode
+         Rythme") — un niveau de plus que le karting (chanson ET difficulté), peuplé en JS
+         (main.js) depuis SONGS plutôt que codé en dur, contrairement aux 3 circuits karting
+         ci-dessus (le nombre de chansons est amené à grandir, voir docs/rhythm.md). -->
+    <div id="screen-leaderboard-rhythm-select" class="screen hidden">
+      <h1 class="title-glow arcade-title">RHYTHM</h1>
+      <div id="leaderboard-rhythm-song-buttons" class="menu-buttons"></div>
+      <div class="menu-buttons">
+        <button id="btn-leaderboard-rhythm-select-back" class="btn-secondary">← RETOUR</button>
+      </div>
+    </div>
+
+    <!-- Sous-écran Leaderboard : sélection de la difficulté pour la chanson choisie ci-dessus. -->
+    <div id="screen-leaderboard-rhythm-difficulty" class="screen hidden">
+      <h1 class="title-glow arcade-title" id="leaderboard-rhythm-difficulty-title">RHYTHM</h1>
+      <div class="menu-buttons">
+        <button id="btn-leaderboard-rhythm-difficulty-easy">EASY</button>
+        <button id="btn-leaderboard-rhythm-difficulty-normal">NORMAL</button>
+        <button id="btn-leaderboard-rhythm-difficulty-hard">HARD</button>
+        <button id="btn-leaderboard-rhythm-difficulty-back" class="btn-secondary">← RETOUR</button>
       </div>
     </div>
 

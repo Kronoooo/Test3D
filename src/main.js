@@ -17,6 +17,10 @@ import { TRACK_ORDER } from './modes/karting/TrackManager.js';
 import { ChampionshipManager } from './modes/karting/ChampionshipManager.js';
 import { SuperHeroMode } from './modes/superhero/SuperHeroMode.js';
 import { FPSMode } from './modes/fps/FPSMode.js';
+import { RhythmMode } from './modes/rhythm/RhythmMode.js';
+import { RhythmHUD } from './ui/RhythmHUD.js';
+import { RhythmSongSelect } from './ui/RhythmSongSelect.js';
+import { SONGS, DIFFICULTIES, getSong, rhythmGameId } from './modes/rhythm/SongManager.js';
 import { LeaderboardStore, GAME_IDS } from './game/Leaderboard.js';
 import { LeaderboardUI } from './ui/LeaderboardUI.js';
 import { fetchCityData } from './net/CityClient.js'; // backend optionnel, voir docs/backend.md
@@ -34,6 +38,7 @@ const kartingHud = new KartingHUD();
 const speedOverlay = new SpeedOverlay();
 const heroHud = new SuperHeroHUD();
 const fpsHud = new FPSHUD();
+const rhythmHud = new RhythmHUD();
 const audio = new AudioManager();
 const controlsMenu = new ControlsMenu(keyBindings, input);
 const inputDebug = new InputDebug(input, keyBindings); // panneau F1, voir CLAUDE.md
@@ -44,6 +49,7 @@ const audioMenu = new AudioMenu(audio);
 // comme avant.
 const leaderboard = new LeaderboardSync(new LeaderboardStore());
 const leaderboardUI = new LeaderboardUI(leaderboard, audio);
+const rhythmSongSelect = new RhythmSongSelect(leaderboard); // voir CLAUDE.md, "Mode Rythme"
 leaderboard.pullAll(); // fire-and-forget au démarrage : informe isHighScore() dès que possible
 
 // --- Support mobile / tactile (voir CLAUDE.md, "Support mobile / tactile") ---
@@ -98,6 +104,8 @@ const App = {
   KARTING_TRACK_SELECT: 'karting-track-select',
   SUPERHERO: 'superhero',
   FPS: 'fps',
+  RHYTHM: 'rhythm',
+  RHYTHM_SELECT: 'rhythm-select',
   OPTIONS: 'options',
   CONTROLS: 'controls',
   AUDIO: 'audio',
@@ -129,8 +137,13 @@ const screens = {
   heroComplete: document.getElementById('screen-hero-complete'),
   fpsGameover: document.getElementById('screen-fps-gameover'),
   fpsVictory: document.getElementById('screen-fps-victory'),
+  rhythmSelect: document.getElementById('screen-rhythm-select'),
+  rhythmResults: document.getElementById('screen-rhythm-results'),
+  rhythmGameover: document.getElementById('screen-rhythm-gameover'),
   leaderboardSelect: document.getElementById('screen-leaderboard-select'),
   leaderboardKartingSelect: document.getElementById('screen-leaderboard-karting-select'),
+  leaderboardRhythmSelect: document.getElementById('screen-leaderboard-rhythm-select'),
+  leaderboardRhythmDifficulty: document.getElementById('screen-leaderboard-rhythm-difficulty'),
   leaderboardList: document.getElementById('screen-leaderboard-list'),
 };
 
@@ -160,6 +173,7 @@ function hideAllScreens() {
   speedOverlay.hide();
   heroHud.hide();
   fpsHud.hide();
+  rhythmHud.hide();
   mobileControls.hide(); // relâche aussi tout état tactile actif (voir MobileControls.hide())
 }
 
@@ -421,6 +435,77 @@ function startFPS() {
   clock = new THREE.Clock();
 }
 
+// --- Lancement du mode Rythme (voir CLAUDE.md, "Mode Rythme") ---
+// `currentRhythmSongId`/`currentRhythmDifficulty` tenus au niveau du module, même patron que
+// `currentKartingTrackId` (voir "Système de course (karting)") : c'est ce qui permet à
+// RESTART/pause/RETRY de relancer exactement la MÊME chanson+difficulté. Contrairement au
+// championnat karting, il n'y a pas de séquence à préserver entre deux morceaux (chaque
+// chanson est une "partie" indépendante, RhythmMode ne connaît d'ailleurs jamais SONGS dans
+// son ensemble) — ces deux variables suffisent, pas de ChampionshipManager équivalent.
+let currentRhythmSongId = SONGS[0].id;
+let currentRhythmDifficulty = 'normal';
+
+function startRhythm(songId, difficulty) {
+  disposeActiveMode();
+  hideAllScreens();
+  startRunTimer(); // inutilisé par ce mode (RhythmMode calcule son propre score/temps, voir
+  // CLAUDE.md "Score et leaderboard arcade") — appelé quand même pour rester sur le même
+  // patron que les 4 autres startXxx(), sans effet de bord si jamais lu.
+  document.documentElement.dataset.inGame = 'true'; // voir #mobile-rotate-hint, style.css
+
+  currentRhythmSongId = songId;
+  currentRhythmDifficulty = difficulty;
+  const gameId = rhythmGameId(songId, difficulty);
+
+  activeMode = new RhythmMode({ camera, canvas, input, audio, keyBindings, songId, difficulty });
+  mobileControls.showForMode('rhythm', activeMode);
+  activeMode.onComplete = (result) => {
+    hideAllScreens();
+    document.getElementById('rhythm-results-rank').textContent = result.rank;
+    document.getElementById('rhythm-results-score').textContent = String(result.score);
+    document.getElementById('rhythm-results-accuracy').textContent = `${result.accuracy.toFixed(1)}%`;
+    document.getElementById('rhythm-results-combo').textContent = String(result.maxCombo);
+    document.getElementById('rhythm-results-perfect').textContent = String(result.counts.perfect);
+    document.getElementById('rhythm-results-great').textContent = String(result.counts.great);
+    document.getElementById('rhythm-results-good').textContent = String(result.counts.good);
+    document.getElementById('rhythm-results-miss').textContent = String(result.counts.miss);
+    screens.rhythmResults.classList.remove('hidden');
+    // `time: null` volontaire (voir maybeOfferHighScore) : la "durée" d'une chanson est
+    // quasi identique d'une tentative à l'autre (même morceau), donc pas une colonne TIME
+    // pertinente à comparer entre joueurs, contrairement au karting/FPS (speedrun) — voir
+    // LeaderboardUI.js, `timeRowEl` reste masqué quand `time` est `null`.
+    maybeOfferHighScore(gameId, result.score, null);
+  };
+  activeMode.onGameOver = (result) => {
+    hideAllScreens();
+    document.getElementById('rhythm-gameover-stats').textContent =
+      `Score : ${result.score} — Précision : ${result.accuracy.toFixed(1)}%`;
+    screens.rhythmGameover.classList.remove('hidden');
+    maybeOfferHighScore(gameId, result.score, null);
+  };
+
+  rhythmHud.show();
+  appState = App.RHYTHM;
+  clock = new THREE.Clock();
+}
+
+function openRhythmSelect() {
+  // `disposeActiveMode()` : sans effet si on arrive depuis le menu principal (`activeMode`
+  // déjà `null`), mais nécessaire si on arrive depuis l'écran de fin ("SONG SELECT" après
+  // une chanson terminée, voir startRhythm()) — `appState` y restait `App.RHYTHM` avec un
+  // `activeMode` non détruit (même patron que les autres modes, voir CLAUDE.md "Architecture
+  // multi-mode" : l'écran de fin ne dispose pas le mode, seul un nouveau lancement/RETOUR AU
+  // MENU le fait) ; sans cet appel ici, "← RETOUR" depuis cet écran laisserait la scène/les
+  // ressources GPU de la chanson terminée orphelines indéfiniment (voir CLAUDE.md, "Points
+  // importants Three.js").
+  disposeActiveMode();
+  hideAllScreens();
+  document.documentElement.dataset.inGame = 'false'; // écran de sélection, pas une partie en cours
+  rhythmSongSelect.show(); // re-rend la liste à chaque affichage : les meilleurs scores
+  // peuvent avoir changé depuis la dernière visite (voir RhythmSongSelect.js)
+  appState = App.RHYTHM_SELECT;
+}
+
 function renderRaceResults(results) {
   const list = document.getElementById('race-results-list');
   list.innerHTML = '';
@@ -440,7 +525,19 @@ document.getElementById('btn-mode-adventure').addEventListener('click', startAdv
 document.getElementById('btn-mode-karting').addEventListener('click', openKartingMenu);
 document.getElementById('btn-mode-superhero').addEventListener('click', startSuperHero);
 document.getElementById('btn-mode-fps').addEventListener('click', startFPS);
+document.getElementById('btn-mode-rhythm').addEventListener('click', openRhythmSelect);
 document.getElementById('btn-leaderboard').addEventListener('click', openLeaderboardSelect);
+
+// --- Ecran RHYTHM SELECT (voir CLAUDE.md, "Mode Rythme") : même patron que le sous-menu
+// KARTING ci-dessous (screen pré-partie, retour direct au menu sans passer par goToMenu() —
+// aucun mode actif à disposer/aucune musique à couper à ce stade). Cliquer une difficulté
+// lance directement la chanson (RhythmSongSelect.onPlay), pas d'écran intermédiaire de plus.
+rhythmSongSelect.onPlay = (songId, difficulty) => startRhythm(songId, difficulty);
+document.getElementById('btn-rhythm-select-back').addEventListener('click', () => {
+  hideAllScreens();
+  screens.menu.classList.remove('hidden');
+  appState = App.MENU;
+});
 
 // --- Sous-menu KARTING : COURSE RAPIDE (sélection de circuit) / CHAMPIONNAT (voir CLAUDE.md,
 // section Karting) — même patron de navigation que MENU -> OPTIONS -> CONTRÔLES.
@@ -591,15 +688,62 @@ document.getElementById('btn-leaderboard-select-back').addEventListener('click',
 document.getElementById('btn-leaderboard-karting-open').addEventListener('click', openKartingLeaderboardSelect);
 document.getElementById('btn-leaderboard-karting-select-back').addEventListener('click', openLeaderboardSelect);
 for (const gameId of GAME_IDS) {
+  // Les ids `rhythm-*` sont générés dynamiquement depuis SONGS (voir shared/rhythmSongs.js)
+  // et n'ont donc PAS de bouton statique `btn-leaderboard-<gameId>` dans le DOM (contrairement
+  // à karting, dont les 3 circuits sont fixes) — leur entrée passe par
+  // openRhythmLeaderboardSelect()/openRhythmLeaderboardDifficulty() ci-dessous, peuplées en
+  // JS. Sans cette exclusion, `getElementById(...)` renverrait `null` pour chacun d'eux et
+  // `.addEventListener` sur `null` ferait planter tout ce script au chargement.
+  if (gameId.startsWith('rhythm-')) continue;
   // Les 3 classements karting vivent dans le sous-écran dédié (voir
   // openKartingLeaderboardSelect ci-dessus) : leur "← RETOUR" doit y ramener, pas à l'écran
   // de sélection principal.
   const backTarget = gameId.startsWith('karting-') ? 'karting-select' : 'select';
   document.getElementById(`btn-leaderboard-${gameId}`).addEventListener('click', () => openLeaderboardList(gameId, backTarget));
 }
+
+// Sous-écrans Leaderboard du mode Rythme (voir CLAUDE.md, "Mode Rythme") : un niveau de plus
+// que le karting (chanson PUIS difficulté, pas seulement un circuit) — `leaderboardRhythmSongId`
+// retient la chanson choisie pour peupler l'écran de difficulté et pour que "← RETOUR" depuis
+// le top 10 y ramène directement (backTarget 'rhythm-difficulty-select' ci-dessous).
+let leaderboardRhythmSongId = null;
+
+function openRhythmLeaderboardSelect() {
+  hideAllScreens();
+  const container = document.getElementById('leaderboard-rhythm-song-buttons');
+  container.innerHTML = '';
+  for (const song of SONGS) {
+    const btn = document.createElement('button');
+    btn.textContent = song.title;
+    btn.addEventListener('click', () => openRhythmLeaderboardDifficulty(song.id));
+    container.appendChild(btn);
+  }
+  screens.leaderboardRhythmSelect.classList.remove('hidden');
+  appState = App.LEADERBOARD_SELECT;
+}
+
+function openRhythmLeaderboardDifficulty(songId) {
+  leaderboardRhythmSongId = songId;
+  hideAllScreens();
+  const song = getSong(songId);
+  document.getElementById('leaderboard-rhythm-difficulty-title').textContent = song ? song.title : 'RHYTHM';
+  screens.leaderboardRhythmDifficulty.classList.remove('hidden');
+  appState = App.LEADERBOARD_SELECT;
+}
+
+document.getElementById('btn-leaderboard-rhythm-open').addEventListener('click', openRhythmLeaderboardSelect);
+document.getElementById('btn-leaderboard-rhythm-select-back').addEventListener('click', openLeaderboardSelect);
+document.getElementById('btn-leaderboard-rhythm-difficulty-back').addEventListener('click', openRhythmLeaderboardSelect);
+for (const difficulty of DIFFICULTIES) {
+  document.getElementById(`btn-leaderboard-rhythm-difficulty-${difficulty}`).addEventListener('click', () =>
+    openLeaderboardList(rhythmGameId(leaderboardRhythmSongId, difficulty), 'rhythm-difficulty-select')
+  );
+}
+
 document.getElementById('btn-leaderboard-list-back').addEventListener('click', () => {
   if (leaderboardListBackTarget === 'select') openLeaderboardSelect();
   else if (leaderboardListBackTarget === 'karting-select') openKartingLeaderboardSelect();
+  else if (leaderboardListBackTarget === 'rhythm-difficulty-select') openRhythmLeaderboardDifficulty(leaderboardRhythmSongId);
   else if (leaderboardListBackTarget === 'pause') returnToPauseScreen();
   else goToMenu();
 });
@@ -617,7 +761,12 @@ document.getElementById('btn-fps-victory-leaderboard').addEventListener('click',
 // returnToPauseScreen(). C'est le correctif du bug rapporté : avant, ce bouton n'existait
 // tout simplement pas. Karting : classement par circuit (voir APP_STATE_TO_GAME_ID plus haut).
 document.getElementById('btn-pause-leaderboard').addEventListener('click', () => {
-  const gameId = pausedAppState === App.KARTING ? `karting-${currentKartingTrackId}` : APP_STATE_TO_GAME_ID[pausedAppState] || 'adventure';
+  const gameId =
+    pausedAppState === App.KARTING
+      ? `karting-${currentKartingTrackId}`
+      : pausedAppState === App.RHYTHM
+      ? rhythmGameId(currentRhythmSongId, currentRhythmDifficulty)
+      : APP_STATE_TO_GAME_ID[pausedAppState] || 'adventure';
   openLeaderboardList(gameId, 'pause');
 });
 
@@ -642,6 +791,26 @@ document.getElementById('btn-fps-gameover-menu').addEventListener('click', goToM
 document.getElementById('btn-fps-replay').addEventListener('click', startFPS);
 document.getElementById('btn-fps-victory-menu').addEventListener('click', goToMenu);
 
+// --- Boutons : fin de chanson (mode Rythme) ---
+document.getElementById('btn-rhythm-retry').addEventListener('click', () => startRhythm(currentRhythmSongId, currentRhythmDifficulty));
+document.getElementById('btn-rhythm-next').addEventListener('click', () => {
+  const idx = SONGS.findIndex((s) => s.id === currentRhythmSongId);
+  const next = SONGS[(idx + 1) % SONGS.length]; // boucle sur la première chanson après la dernière
+  startRhythm(next.id, currentRhythmDifficulty);
+});
+document.getElementById('btn-rhythm-results-leaderboard').addEventListener('click', () =>
+  openLeaderboardList(rhythmGameId(currentRhythmSongId, currentRhythmDifficulty), 'menu')
+);
+document.getElementById('btn-rhythm-results-select').addEventListener('click', openRhythmSelect);
+document.getElementById('btn-rhythm-results-menu').addEventListener('click', goToMenu);
+
+document.getElementById('btn-rhythm-gameover-retry').addEventListener('click', () => startRhythm(currentRhythmSongId, currentRhythmDifficulty));
+document.getElementById('btn-rhythm-gameover-leaderboard').addEventListener('click', () =>
+  openLeaderboardList(rhythmGameId(currentRhythmSongId, currentRhythmDifficulty), 'menu')
+);
+document.getElementById('btn-rhythm-gameover-select').addEventListener('click', openRhythmSelect);
+document.getElementById('btn-rhythm-gameover-menu').addEventListener('click', goToMenu);
+
 // Relance le mode indiqué (App.ADVENTURE/KARTING/SUPERHERO) — partagée par le bouton
 // RECOMMENCER de la pause et par la touche R (pause ET maintien en jeu), pour ne pas
 // dupliquer ce dispatch à plusieurs endroits (voir CLAUDE.md, règle input centralisé).
@@ -649,6 +818,7 @@ function restartCurrentMode(state) {
   if (state === App.KARTING) startKarting();
   else if (state === App.SUPERHERO) startSuperHero();
   else if (state === App.FPS) startFPS();
+  else if (state === App.RHYTHM) startRhythm(currentRhythmSongId, currentRhythmDifficulty);
   else startAdventure();
 }
 
@@ -661,7 +831,13 @@ document.getElementById('btn-pause-menu').addEventListener('click', goToMenu);
 let pausedAppState = App.ADVENTURE;
 
 function togglePause() {
-  if (appState === App.ADVENTURE || appState === App.KARTING || appState === App.SUPERHERO || appState === App.FPS) {
+  if (
+    appState === App.ADVENTURE ||
+    appState === App.KARTING ||
+    appState === App.SUPERHERO ||
+    appState === App.FPS ||
+    appState === App.RHYTHM
+  ) {
     pausedMode = activeMode;
     activeMode = null; // évite toute double-référence (voir disposeActiveMode)
     pausedAppState = appState;
@@ -699,6 +875,9 @@ function resumeFromPause() {
     // supplémentaire sur le canvas. N'a aucun sens au doigt (pas de curseur à capturer) :
     // sur mobile le regard reprend directement via le drag tactile, voir FirstPersonCamera.js.
     if (!isMobileDevice()) activeMode.player.fpCamera.requestLock();
+  } else if (appState === App.RHYTHM) {
+    rhythmHud.show();
+    mobileControls.showForMode('rhythm', activeMode);
   } else {
     hud.show();
     mobileControls.showForMode('adventure', activeMode);
@@ -751,6 +930,7 @@ window.addEventListener('keydown', (e) => {
       appState === App.KARTING ||
       appState === App.SUPERHERO ||
       appState === App.FPS ||
+      appState === App.RHYTHM ||
       appState === App.PAUSE
     ) {
       togglePause();
@@ -767,7 +947,13 @@ function animate() {
   // pause — voir CLAUDE.md, "Recommencer (R)".
   if (appState === App.PAUSE) {
     if (input.consume('restart')) restartCurrentMode(pausedAppState);
-  } else if (appState === App.ADVENTURE || appState === App.KARTING || appState === App.SUPERHERO || appState === App.FPS) {
+  } else if (
+    appState === App.ADVENTURE ||
+    appState === App.KARTING ||
+    appState === App.SUPERHERO ||
+    appState === App.FPS ||
+    appState === App.RHYTHM
+  ) {
     updateRestartHold(dt);
   } else {
     resetRestartHold();
@@ -789,6 +975,10 @@ function animate() {
   } else if (appState === App.FPS && activeMode) {
     activeMode.update(dt);
     fpsHud.update(activeMode.getHudState());
+    renderer.render(activeMode.scene, camera);
+  } else if (appState === App.RHYTHM && activeMode) {
+    activeMode.update(dt);
+    rhythmHud.update(activeMode.getHudState());
     renderer.render(activeMode.scene, camera);
   } else if (pausedMode) {
     // écran figé par-dessus le jeu (pause, options ouvertes depuis la pause...) :

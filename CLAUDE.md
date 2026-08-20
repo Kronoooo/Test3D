@@ -4,7 +4,7 @@ Contexte permanent pour Claude Code sur ce projet. À lire avant toute modificat
 
 ## Contexte et objectif
 
-**Retro Adventure** contient quatre jeux 3D en un, avec une direction artistique low-poly inspirée
+**Retro Adventure** contient cinq jeux 3D en un, avec une direction artistique low-poly inspirée
 des jeux PS1/N64 (formes simples, flat shading, brouillard, ombres simples, pas de textures haute
 résolution — sauf les exceptions documentées du mode FPS et du mode Karting, voir "Vue et tir
 (FPS)" et "Système de course (karting)" plus bas) :
@@ -19,9 +19,13 @@ résolution — sauf les exceptions documentées du mode FPS et du mode Karting,
 - **Mode FPS** : tir à la première personne old-school inspiré de Quake/Doom/Quake II (ambiance et
   gameplay, pas de copie — voir ASSETS.md), un niveau en couloirs/salles à parcourir jusqu'à la
   sortie (clés/portes, secret, ascenseur, 3 armes, 3 types d'ennemis).
+- **Mode Rythme** : jeu de rythme arcade néon à 4 lanes (Q/S/D/F en AZERTY), notes synchronisées
+  sur l'horloge `AudioContext`, jugements PERFECT/GREAT/GOOD/MISS, 3 morceaux intégrés (audio
+  100% synthétisé) + support de mp3 personnels ajoutés par le joueur, voir "Mode Rythme" plus bas
+  et `docs/rhythm.md`.
 
 Le jeu reste **100% jouable dans le navigateur sans rien d'autre** : aucun backend n'est requis
-pour lancer/terminer une partie dans n'importe lequel des 4 modes. Un serveur Node/Express
+pour lancer/terminer une partie dans n'importe lequel des 5 modes. Un serveur Node/Express
 **optionnel** existe en plus (leaderboard partagé, villes procédurales du mode Super-héros) —
 voir "Backend optionnel" plus bas et `docs/backend.md`. Priorité du projet : **rester jouable et
 simple**, pas construire un moteur de jeu générique.
@@ -44,6 +48,7 @@ npm run test:city    # vérification headless de la génération de ville (share
 npm run test:server  # vérification headless du serveur optionnel (server/app.js)
 npm run test:tracks  # vérification headless des 3 circuits de karting (scripts/verify-tracks.mjs)
 npm run test:touch   # vérification headless du pont tactile (scripts/verify-touch-input.mjs)
+npm run test:rhythm  # vérification headless du mode Rythme (scripts/verify-rhythm.mjs)
 
 npm install --prefix server   # une seule fois, backend optionnel — voir "Backend optionnel"
 npm run server                 # lance le backend optionnel (http://localhost:3001)
@@ -78,13 +83,14 @@ jamais dans le bundle client). Voir `docs/backend.md` pour la vue d'ensemble com
 
 `main.js` est un **orchestrateur** : il possède le renderer/caméra/input/audio/HUD partagés et
 une petite machine à états d'application
-(`App.MENU/ADVENTURE/KARTING/SUPERHERO/FPS/OPTIONS/CONTROLS/AUDIO/PAUSE`). Chaque mode de jeu
-(`AdventureMode`, `KartingMode`, `SuperHeroMode`, `FPSMode`) est une classe autonome avec sa
-**propre** `THREE.Scene`, mais partage la même caméra Three.js physique, le même
+(`App.MENU/ADVENTURE/KARTING/SUPERHERO/FPS/RHYTHM/OPTIONS/CONTROLS/AUDIO/PAUSE`). Chaque mode de
+jeu (`AdventureMode`, `KartingMode`, `SuperHeroMode`, `FPSMode`, `RhythmMode`) est une classe
+autonome avec sa **propre** `THREE.Scene`, mais partage la même caméra Three.js physique, le même
 `InputManager`/`KeyBindingsStore`, le même `AudioManager`. Les trois premiers ont chacun leur
 **propre** instance de `ThirdPersonCamera` ; `FPSMode` n'en a pas (vue à la première personne
-directe via `FirstPersonCamera.js`, voir section "Vue et tir (FPS)" plus bas). Interface commune
-(duck-typing, pas de classe abstraite formelle vu la taille du projet) :
+directe via `FirstPersonCamera.js`, voir section "Vue et tir (FPS)" plus bas) ; `RhythmMode` non
+plus (caméra scriptée, non pilotée par le joueur — voir section "Mode Rythme" plus bas). Interface
+commune (duck-typing, pas de classe abstraite formelle vu la taille du projet) :
 
 ```js
 new Mode({ camera, canvas, input, audio, ... }) // construit sa scène + son état, prêt à jouer
@@ -100,7 +106,7 @@ exactement où on en était.
 
 Ajouter un mode supplémentaire : créer `src/modes/<nom>/<Nom>Mode.js` avec cette même interface, un
 bouton dans `#screen-menu`, et une fonction `start<Nom>()` dans `main.js` qui suit le patron de
-`startAdventure()`/`startKarting()`/`startSuperHero()`/`startFPS()`. **Le mode ne joue vraiment
+`startAdventure()`/`startKarting()`/`startSuperHero()`/`startFPS()`/`startRhythm()`. **Le mode ne joue vraiment
 qu'une fois `start<Nom>()` intégralement câblé dans `main.js`** : bouton menu, branche dans
 `hideAllScreens()` (HUD du mode), écrans de fin (`onGameOver`/`onVictory` ou équivalent),
 `restartCurrentMode()`, la condition de pause (`togglePause()`/`resumeFromPause()`/l'écouteur
@@ -117,7 +123,7 @@ projet sans être relié à aucun de ces points, voir "Pièges connus").
 > casserait tous les imports pour un gain purement cosmétique ; voir `docs/architecture.md`.
 
 ```
-index.html                menu principal, écrans (options/contrôles/audio/pause/résultats), HUD des 4 modes, canvas
+index.html                menu principal, écrans (options/contrôles/audio/pause/résultats), HUD des 5 modes, canvas
 src/style.css              style de tous les écrans/HUD (pas de framework CSS)
 src/main.js                 orchestrateur : machine à états d'app, navigation entre modes, game loop
 src/game/                     --- briques partagées par tous les modes ("core") ---
@@ -176,22 +182,43 @@ src/modes/                    --- un dossier par jeu ("games") ---
     Weapons.js                      3 armes (modèles vue-caméra, hitscan + projectile), animation/recul/flash
     Enemies.js                      3 types d'ennemis, FSM idle/chase/attack/hurt/death
     Boss.js                         boss de fin (FPSBoss), FSM simple + phases dérivées de la vie restante
-src/ui/HUD.js, KartingHUD.js, SuperHeroHUD.js, FPSHUD.js, ControlsMenu.js, AudioMenu.js, InputDebug.js, LeaderboardUI.js   HUD/menus DOM
+  rhythm/                          --- mode Rythme (4 lanes, voir section "Mode Rythme") ---
+    RhythmMode.js                    orchestration du mode (scène "tunnel néon", caméra scriptée, HUD state,
+                                      phase loading/countdown/playing/complete/gameover)
+    RhythmClock.js                    horloge de lecture basée sur AudioContext.currentTime (jamais un timer),
+                                       charge un AudioBuffer synthétisé (morceau intégré) ou décodé (mp3)
+    RhythmInput.js                     listeners keydown/pointerdown DÉDIÉS (horodatage précis, pas un sondage
+                                        par frame comme InputManager) — résout code -> lane via KeyBindingsStore
+    RhythmEngine.js                     jugement PERFECT/GREAT/GOOD/MISS + vie, ne dépend jamais de `dt`
+    ChartManager.js                      fetch + validation défensive d'un chart JSON (public/charts/**)
+    SongManager.js                        résout shared/rhythmSongs.js -> URLs de chart pour le client
+    ScoreManager.js                        score/combo/précision/rang, formules simples
+    NoteManager.js                          notes 3D (InstancedMesh par lane, jamais recréées par frame)
+    ProceduralTrack.js                       synthé (OfflineAudioContext) + grille rythmique des 3 morceaux
+                                              intégrés — SEULE source des évènements utilisée à la fois pour
+                                              synthétiser l'audio et pour générer les charts (garantit la sync)
+    RhythmSettings.js                         calibration AUDIO OFFSET / INPUT OFFSET (localStorage)
+src/ui/HUD.js, KartingHUD.js, SuperHeroHUD.js, FPSHUD.js, RhythmHUD.js, ControlsMenu.js, AudioMenu.js, InputDebug.js, LeaderboardUI.js   HUD/menus DOM
+src/ui/RhythmSongSelect.js      écran RHYTHM SELECT (cartes chanson + boutons de difficulté), DOM pur
 src/ui/SpeedOverlay.js          vignette/traits de vitesse en DOM/CSS (karting) — pas de post-processing
                                   Three.js, opacité pilotée par une variable CSS (`--speed-ratio`)
 src/ui/mobile/                  --- contrôles tactiles, voir "Support mobile / tactile" ---
   VirtualJoystick.js               joystick tactile flottant (Pointer Events), axisLock optionnel (karting)
-  TouchButton.js                    bouton tactile <-> action(s) InputManager, multi-doigt
+  TouchButton.js                    bouton tactile <-> action(s) InputManager, multi-doigt — callbacks
+                                     `onDown`/`onUp` optionnels (mode Rythme, voir "Mode Rythme")
   CameraTouchArea.js                zone de drag dédiée (regard/orbite caméra), callbacks purs (pas de Three.js)
-  MobileControls.js                 orchestrateur : layout par mode (MODE_LAYOUTS), bouton pause universel
+  MobileControls.js                 orchestrateur : layout par mode (MODE_LAYOUTS), bouton pause universel,
+                                     zones joystick/caméra désactivables (mode Rythme, voir "Mode Rythme")
 src/audio/
-  AudioManager.js                 SFX procéduraux, bus de volume musique/effets, persistance localStorage
-  MusicEngine.js                  musique "house piano" générée en direct (voir section Musique)
+  AudioManager.js                 SFX procéduraux, bus de volume musique/effets, persistance localStorage —
+                                   `getContext()` expose l'AudioContext partagé (mode Rythme uniquement)
+  MusicEngine.js                  musique "house piano" générée en direct (voir section Musique) — PAS
+                                   utilisé par le mode Rythme (chaque chanson EST la musique du mode)
 scripts/verify-input.mjs    vérification headless permanente du pipeline clavier -> action -> mouvement
                               dans les 3 modes à caméra 3e personne (`npm run test:input`) — ne couvre PAS
                               le mode FPS (souris/pointer lock, pas de résonance caméra/joueur possible par
-                              construction, voir "Vue et tir (FPS)") — voir "Procédure de test" et
-                              "Pièges connus"
+                              construction, voir "Vue et tir (FPS)") ni le mode Rythme (voir
+                              verify-rhythm.mjs) — voir "Procédure de test" et "Pièges connus"
 scripts/verify-city-generator.mjs   idem pour shared/cityGenerator.js (`npm run test:city`) — voir "Backend optionnel"
 scripts/verify-server.mjs            idem pour server/app.js (`npm run test:server`) — voir "Backend optionnel"
 scripts/verify-tracks.mjs            idem pour les 3 circuits de karting (`npm run test:tracks`) : absence
@@ -199,10 +226,21 @@ scripts/verify-tracks.mjs            idem pour les 3 circuits de karting (`npm r
                                        profil d'IA — voir "Système de course (karting)" et "Pièges connus"
 scripts/verify-touch-input.mjs       idem pour le pont tactile InputManager + isMobileDevice() (`npm run
                                        test:touch`) — voir "Support mobile / tactile"
+scripts/verify-rhythm.mjs            idem pour le mode Rythme (`npm run test:rhythm`) : touches Q/S/D/F,
+                                       validité des 9 charts intégrés, jugement aux limites exactes,
+                                       indépendance au framerate — voir "Mode Rythme"
+scripts/generate-rhythm-charts.mjs   régénère les 9 charts JSON des 3 morceaux intégrés depuis
+                                       ProceduralTrack.js (voir "Mode Rythme") — à relancer si sa grille change
 shared/                     --- ESM pur, partagé entre le client et le serveur optionnel, voir "Backend optionnel" ---
   leaderboardSchema.js         validation du leaderboard (GAME_IDS/normalizeEntry/normalizeList...), extraite
-                                depuis src/game/Leaderboard.js pour que le serveur applique les mêmes règles
+                                depuis src/game/Leaderboard.js pour que le serveur applique les mêmes règles —
+                                GAME_IDS inclut désormais un id par (chanson, difficulté) du mode Rythme,
+                                généré depuis rhythmSongs.js (voir "Mode Rythme")
   cityGenerator.js              generateCityData(seed) : données de ville du mode super-héros (aucun THREE.*)
+  rhythmSongs.js                  SONGS/DIFFICULTIES/rhythmGameId : registre des chansons du mode Rythme,
+                                   partagé par le client (SongManager.js) ET leaderboardSchema.js
+public/music/                --- mp3 personnels du mode Rythme (voir "Mode Rythme"), vide par défaut ---
+public/charts/<id>/{easy,normal,hard}.json   --- charts JSON par chanson+difficulté (voir "Mode Rythme") ---
 src/net/                    --- couche réseau côté client, backend optionnel ---
   LeaderboardSync.js            décore LeaderboardStore avec une synchro serveur (API restée 100% synchrone)
   CityClient.js                  fetchCityData() : ville serveur ou repli local silencieux
@@ -221,7 +259,8 @@ pour un prototype : voir `docs/architecture.md`.
   entités) construites/détruites par `main.js`.
 - Les matériaux Three.js utilisent toujours `flatShading: true`. Pas de texture **sauf exception
   documentée** — c'est la direction artistique de base du projet, à respecter pour tout nouvel
-  élément visuel dans l'aventure et le super-héros. Deux exceptions, toutes deux via de petits
+  élément visuel dans l'aventure, le super-héros et le mode Rythme (dont l'ambiance "néon" vient
+  d'`emissive`/`emissiveIntensity`, pas d'une texture — voir "Mode Rythme"). Deux exceptions, toutes deux via de petits
   `CanvasTexture` dessinés en JS et échantillonnés en `NearestFilter` (aucun fichier image, voir
   ASSETS.md : toujours 100% généré par code, jamais un vrai asset externe) :
   - `FPSLevel.js` (`blockyTexture()`/`warningSignTexture()`/`hazardStripeTexture()`) sur les
@@ -235,7 +274,8 @@ pour un prototype : voir `docs/architecture.md`.
     ce cas le matériau garde `color: 0xffffff` pour ne pas la multiplier deux fois, piège déjà
     rencontré en écrivant cette refonte : une base de texture sombre multipliée par une couleur
     déjà sombre assombrit le résultat à l'excès).
-  Ne pas étendre ces exceptions à l'aventure ni au super-héros (aplats de couleur unie voulus).
+  Ne pas étendre ces exceptions à l'aventure, au super-héros ni au mode Rythme (aplats de couleur
+  unie voulus).
 - Les fonctions de mise à jour prennent `dt` (delta time en secondes) en premier paramètre.
 - Éléments répétés en grand nombre (barrières, arbres, rochers du circuit) : `THREE.InstancedMesh`,
   pas un mesh par instance — voir `Circuit.js`.
@@ -254,7 +294,7 @@ pour un prototype : voir `docs/architecture.md`.
   gameplay : `code` représente la position physique de la touche et reste cohérent quel que soit
   le layout clavier (AZERTY/QWERTY/...). `key` n'est utilisé que pour l'affichage du libellé d'une
   touche rebindée manuellement (voir `describeKey` dans `ControlsMenu.js`).
-- **Contrôles multi-modes** : les quatre modes réutilisent le **même** jeu d'actions (`ACTIONS`
+- **Contrôles multi-modes** : les cinq modes réutilisent le **même** jeu d'actions (`ACTIONS`
   dans `KeyBindings.js`), jamais un système clavier dédié par mode :
   - `moveForward`/`moveBackward`/`moveLeft`/`moveRight` : déplacement (aventure), accélérer/
     freiner/braquer (karting), avancer/ralentir/tourner (super-héros), avancer/reculer/strafe
@@ -271,6 +311,12 @@ pour un prototype : voir `docs/architecture.md`.
     seulement si l'arme correspondante a déjà été trouvée — voir `WeaponSystem.ownsWeapon`).
   - `restart` (R) : recommencer la partie en cours — **globale**, gérée entièrement par
     `main.js` (pas par les modes), voir section "Recommencer (touche R)".
+  - `rhythmLane1`/`rhythmLane2`/`rhythmLane3`/`rhythmLane4` (Q/S/D/F en AZERTY, A/S/D/F en
+    QWERTY) : les 4 lanes du mode Rythme — seul mode à les utiliser. Cas particulier documenté
+    dans "Mode Rythme" : ces 4 actions restent dans `ACTIONS`/`KeyBindingsStore` (rebindables
+    comme les autres, résolues via la même `KeyBindingsStore`), mais ne sont **jamais** lues
+    par `input.isDown()`/`consume()` pendant le jeu — `RhythmInput.js` pose ses propres
+    listeners pour un horodatage plus précis qu'un sondage par frame (voir "Mode Rythme").
   En FPS, la souris pilote directement le yaw/pitch de la caméra (voir `FirstPersonCamera.js`,
   section "Vue et tir (FPS)") — ce n'est **pas** une action de `ACTIONS`/`KeyBindings.js` (pas
   rebindable, comme l'orbite caméra à la souris des 3 autres modes), seule la sensibilité serait à
@@ -643,16 +689,170 @@ moteur audio continu), leaderboard par circuit.
   `main.js` le redemande explicitement (`fpCamera.requestLock()`) au moment de reprendre depuis la
   pause, dans le même geste utilisateur que le clic sur CONTINUER.
 
+## Mode Rythme
+
+Jeu de rythme arcade PS1/néon à 4 lanes (esprit arcade fin 90s/2000, pas une copie d'un jeu
+particulier — géométrie et identité (chansons, décor) 100% originales, voir ASSETS.md). Priorité
+produit explicite, respectée dans l'implémentation : **la synchronisation audio passe avant
+tout le reste** — mieux vaut un jeu visuellement simple mais parfaitement calé qu'un jeu
+spectaculaire mal synchronisé.
+
+- **Contrôles : 4 actions dédiées, pas une réinterprétation des touches de déplacement.**
+  `rhythmLane1-4` dans `ACTIONS`/`KeyBindings.js` (voir "Contrôles multi-modes" plus haut),
+  `code` identique dans les deux presets — `KeyA`/`KeyS`/`KeyD`/`KeyF`. Sur un clavier AZERTY,
+  la touche affichant "Q" est physiquement `code:'KeyA'` (même règle que `moveLeft`, voir
+  `KeyBindings.js` en-tête de fichier) : ce mapping donne donc exactement **Q/S/D/F en AZERTY**
+  (demande explicite) et, sans effort supplémentaire, **A/S/D/F en QWERTY** (le schéma "maison"
+  standard des jeux de rythme sur ce layout). `code:'KeyA'` est aussi celui de `moveLeft` — un
+  chevauchement de touche physique sans conséquence pratique puisque les deux actions ne sont
+  jamais lues par le même mode en même temps (voir le commentaire dans `KeyBindings.js`).
+  Rebindables comme n'importe quelle action existante depuis OPTIONS → CONTRÔLES — satisfait
+  "architecture pour changer les touches plus tard" sans rien construire de spécial.
+- **Timing : jamais `input.isDown()`/`consume()` pour juger une note.** Le sondage par frame de
+  `InputManager` (jusqu'à ~16ms de gigue à 60 FPS, une fraction non négligeable de la fenêtre
+  PERFECT de ±50ms) ne suffit pas à la précision recherchée. `RhythmInput.js` pose ses **propres**
+  listeners `keydown`/`pointerdown` (actifs seulement pendant la durée de vie du mode, retirés
+  dans `dispose()` — même cycle de vie que les listeners `window` de `ThirdPersonCamera`),
+  résout `code`/lane via `keyBindings.bindings` (donc respecte tout rebinding), et lit
+  `clock.getSongTime()` **de façon synchrone à l'intérieur même du gestionnaire d'évènement**
+  (pas au prochain frame de rendu) — c'est ce qui donne la précision, pas un timestamp
+  `event.timeStamp` relu après coup (voir piège ci-dessous). Ce n'est PAS un deuxième système de
+  contrôle : `KeyBindingsStore` reste l'unique source de vérité "touche physique -> action", ce
+  qui change est seulement QUAND l'horodatage est capturé.
+- **Horloge audio, jamais de timer.** `RhythmClock.js` joue l'audio d'une chanson via un
+  `AudioBufferSourceNode` démarré à un instant précis du `AudioContext` **partagé** (le même
+  que la musique/les SFX du reste du jeu, voir `AudioManager.getContext()` — un seul
+  `AudioContext` pour toute la page, inchangé) et expose `getSongTime()` = `ctx.currentTime -
+  startedAt + audioOffset`, jamais dérivé de `dt`/du framerate. `RhythmEngine.update()` (appelé
+  une fois par frame par `RhythmMode.update()`) ne fait QUE comparer cette horloge au temps de
+  chaque note du chart — vérifié par simulation headless avec un nombre de frames et un
+  espacement volontairement irréguliers, prouvant que le résultat ne dépend jamais du nombre
+  d'appels à `update()` (voir `scripts/verify-rhythm.mjs`, partie E, et "Procédure de test").
+  Pas de `pause()`/`resume()` dédiés dans `RhythmClock` : la pause du jeu (voir section "Pause")
+  suspend déjà l'AudioContext PARTAGÉ via `audio.pauseMusic()` (appelé génériquement pour tout
+  mode actif), ce qui gèle déjà `ctx.currentTime` — et `RhythmMode.update()` n'est de toute
+  façon plus appelé pendant la pause. Ajouter une pause locale dupliquerait cette garantie sans
+  rien changer.
+- **Jugement** (`RhythmEngine.js`) : PERFECT ±50ms, GREAT ±100ms, GOOD ±160ms (bornes incluses),
+  au-delà = ignoré (pas de pénalité pour un appui isolé mal placé — seule l'expiration d'une
+  note SANS aucune frappe dans sa fenêtre GOOD déclenche un MISS automatique). Une MISS entame
+  la vie (8 points sur 100, rien d'autre n'en régénère) ; à 0, `failed` devient vrai et
+  `RhythmEngine.update()` s'arrête net (y compris au milieu d'un même appel si un gros saut
+  d'horloge fait expirer plusieurs notes d'un coup — voir "Pièges connus" pour pourquoi ce n'est
+  pas automatique par construction). Fin de chanson : soit toutes les notes sont jugées, soit
+  l'audio a dépassé sa durée depuis largement plus que la fenêtre GOOD (filet de sécurité pour
+  un chart mal formé, voir `ChartManager.js`).
+- **Score/combo** (`ScoreManager.js`) : PERFECT=1000/GREAT=700/GOOD=300/MISS=0, petit bonus de
+  combo plafonné (+10%/palier de 10 combo, max +50% — récompense les séries sans faire exploser
+  le score, formules volontairement simples comme le reste du projet, voir "Score et leaderboard
+  arcade"). Précision affichée = moyenne pondérée (PERFECT=100%, GREAT=70%, GOOD=30%, MISS=0%),
+  pas un simple ratio notes-touchées/total. Rang S/A/B/C/D dérivé de la précision (S exige aussi
+  zéro MISS).
+- **Chart = données pures, système générique** (même philosophie que `TrackManager`/`Circuit.js`
+  pour le karting) : un chart est un tableau JSON `{time (s), lane (0-3)}[]`, chargé et validé
+  défensivement par `ChartManager.js` (entrée malformée écartée, jamais d'exception — même
+  esprit que `normalizeList` dans `leaderboardSchema.js`). `shared/rhythmSongs.js` (ESM pur,
+  aucune dépendance DOM/Three.js — même contrat que `shared/cityGenerator.js`) déclare `SONGS`
+  (id/title/artist/bpm/audioOffset/difficulties/chemin audio) ; `SongManager.js` résout une
+  chanson+difficulté vers l'URL de son chart (`public/charts/<id>/<difficulté>.json`).
+  **`RhythmEngine.js` ne connaît jamais `SONGS`** : ajouter une chanson (mp3 + charts +
+  entrée `SONGS`, voir `docs/rhythm.md`) ne touche jamais un fichier moteur.
+- **3 morceaux intégrés, audio synthétisé** (`ProceduralTrack.js`) : le jeu doit rester jouable
+  sans qu'aucun mp3 n'existe encore (règle dure du projet, voir "Règles concernant les assets").
+  `buildLeadEvents(song)` (pure, sans API Web Audio — exécutable sous Node comme dans le
+  navigateur) est la **seule source de vérité** des instants où le "lead" joue une note, utilisée
+  à la fois pour synthétiser l'audio (`renderTrackBuffer`, `OfflineAudioContext`, navigateur
+  uniquement) ET pour dériver les 3 charts (`generateChart`, easy ⊆ normal ⊆ hard par palier de
+  densité croissant) — une note de chart désigne donc TOUJOURS un instant réellement audible,
+  par construction. Les 9 fichiers JSON committés dans `public/charts/` sont **générés** (pas
+  écrits/calés à l'oreille) par `scripts/generate-rhythm-charts.mjs`, à relancer si la grille de
+  `ProceduralTrack.js` change. Le pipeline mp3 (`RhythmClock._decodeFile`, `fetch` +
+  `decodeAudioData`) est testé avec exactement le même code aval (`RhythmEngine`, `NoteManager`)
+  — `RhythmClock`/`RhythmEngine` ne font jamais la différence entre un `AudioBuffer` synthétisé
+  et un `AudioBuffer` décodé d'un vrai fichier.
+- **Calibration** (`RhythmSettings.js`, écran RHYTHM SELECT) : AUDIO OFFSET (décale l'horloge de
+  lecture, compense une latence audio perçue) et INPUT OFFSET (décale l'horodatage de chaque
+  frappe, compense un biais de réaction du joueur) — deux réglages globaux en millisecondes,
+  persistés en `localStorage`, qui s'ajoutent par-dessus le `audioOffset` PAR CHANSON de
+  `shared/rhythmSongs.js` (celui-ci corrige le fichier une fois pour toutes, la calibration
+  corrige la perception du joueur à chaque partie — voir `docs/rhythm.md`).
+- **Visuels** (`RhythmMode.js`/`NoteManager.js`) : scène "tunnel néon" dédiée (piste sombre,
+  rails de lane, ligne de jugement, arches d'arrière-plan qui reculent dans le brouillard),
+  aplats de couleur + `emissive` (pas de texture, voir "Conventions de code"). Notes = une
+  `THREE.InstancedMesh` par lane (un slot d'instance par note du chart, jamais recréée — voir
+  "Conventions de code", éléments répétés = `InstancedMesh`), positionnées sur l'axe Z selon
+  `note.time - songTime` (approchent depuis le fond de la piste vers la ligne de jugement à
+  Z=0 — pas une chute verticale 2D, cohérent avec une vraie scène 3D). Caméra **scriptée**, PAS
+  pilotée par le joueur (pas de `ThirdPersonCamera`, repositionnement direct de la caméra Three.js
+  partagée chaque frame) : léger balancement/pulse de FOV au rythme du morceau, borné strictement
+  pour ne jamais gêner la lecture des notes (priorité produit explicite — voir aussi "Vue et tir
+  (FPS)" pour la même hiérarchie lisibilité > spectacle). `dispose()` restaure le FOV par défaut
+  (même piège documenté pour karting/super-héros, voir "Points importants Three.js").
+- **Navigation/écrans** (`main.js`) : bouton `RHYTHM` (menu principal) → `screen-rhythm-select`
+  (une carte par chanson, 3 boutons de difficulté chacune, meilleur score affiché — voir
+  `RhythmSongSelect.js`) → cliquer une difficulté lance `startRhythm(songId, difficulty)`
+  directement (pas d'écran intermédiaire de plus, contrairement au karting qui a une étape
+  "sélection du circuit" séparée du lancement). Fin de chanson : `screen-rhythm-results` (succès,
+  RETRY/NEXT SONG/LEADERBOARD/SONG SELECT/MAIN MENU) ou `screen-rhythm-gameover` (vie à 0, pas de
+  NEXT SONG). `currentRhythmSongId`/`currentRhythmDifficulty` tenus au niveau du module
+  `main.js` (même patron que `currentKartingTrackId`) : c'est ce qui permet à RESTART/RETRY/pause
+  de relancer exactement la même chanson+difficulté. Contrairement au karting, aucun
+  `ChampionshipManager` équivalent n'est nécessaire : chaque chanson est une "partie" indépendante,
+  rien à faire persister au-delà d'une seule lecture. **Piège évité en écrivant `openRhythmSelect()`** :
+  après une chanson terminée, `appState` reste `App.RHYTHM` avec `activeMode` non détruit (même
+  patron que les 4 autres modes — l'écran de fin ne dispose jamais le mode, voir "Architecture
+  multi-mode") ; le bouton SONG SELECT appelle `openRhythmSelect()`, qui doit donc appeler
+  `disposeActiveMode()` lui-même en entrée (sans effet si on arrive du menu principal) sous
+  peine de laisser la scène/les ressources GPU de la chanson terminée orphelines si le joueur
+  fait ensuite "← RETOUR" vers le menu sans jamais passer par `goToMenu()`.
+- **Leaderboard : un id par (chanson, difficulté), généré dynamiquement.** Contrairement aux 3
+  circuits karting (ids fixes énumérés à la main), `shared/leaderboardSchema.js` importe `SONGS`
+  de `shared/rhythmSongs.js` et étend `GAME_IDS`/`GAME_LABELS` avec un id
+  `rhythm-<songId>-<difficulté>` par combinaison réellement déclarée — le serveur optionnel
+  n'a RIEN à changer (il importe déjà `GAME_IDS` génériquement). Ajouter une chanson dans
+  `SONGS` l'ajoute donc automatiquement au leaderboard. Navigation à un niveau de plus que le
+  karting (LEADERBOARD → RHYTHM → chanson → difficulté → top 10) : `screen-leaderboard-rhythm-select`
+  (peuplé en JS depuis `SONGS`, pas des boutons statiques comme le karting — le nombre de
+  chansons est amené à grandir) puis `screen-leaderboard-rhythm-difficulty`. `time: null` passé
+  volontairement à `maybeOfferHighScore()`/au leaderboard : la durée d'une chanson est quasi
+  fixe d'une tentative à l'autre (même morceau), pas une colonne TIME pertinente à comparer
+  entre joueurs (contrairement au karting/FPS, speedrun).
+- **Mobile : réutilise `TouchButton`/`MobileControls` tels quels, deux ajouts additifs.**
+  1) `TouchButton.js` gagne un callback optionnel `onDown(pointerId)`/`onUp(pointerId)`, appelé
+  de façon SYNCHRONE dans le gestionnaire pointerdown/pointerup lui-même — jamais
+  `event.timeStamp` (référentiel `performance.now()`, non comparable à
+  `AudioContext.currentTime` sans mapping non garanti entre les deux horloges, voir piège
+  ci-dessous) : c'est en lisant `clock.getSongTime()` À CE MOMENT-LÀ, pas en relisant un
+  timestamp après coup, que le tactile obtient la même précision que le clavier. 2)
+  `MobileControls.MODE_LAYOUTS.rhythm` définit 4 boutons `{lane, label, slot}` (pas
+  `actionId`) câblés vers `mode.rhythmInput.pressLane(lane)` plutôt que
+  `input.setTouchAction()` — TouchButton suit déjà un `Set` de `pointerId` par bouton, donc 4
+  `TouchButton` indépendants donnent le multitouch inter-lanes "gratuitement" (plusieurs doigts
+  sur des boutons différents en même temps, vérifié en pratique — voir "Pièges connus").
+  `disableJoystick`/`disableCameraZone` (flags additifs sur `MODE_LAYOUTS`, absents des 4 autres
+  layouts donc aucune régression) masquent joystick/zone de drag caméra pour ce mode : ni
+  déplacement ni caméra pilotable au doigt.
+- **Test headless permanent** : `npm run test:rhythm` (`scripts/verify-rhythm.mjs`, même patron
+  que `verify-input.mjs`/`verify-tracks.mjs`) — actions `rhythmLane1-4` (codes/labels des deux
+  presets), `GAME_IDS` contient les ids attendus, validité structurelle des 9 charts committés,
+  jugement aux limites exactes (±50/100/160ms), et preuve d'indépendance au framerate (mêmes
+  frappes/mêmes instants d'horloge simulés via un nombre de frames très différent -> résultat
+  strictement identique). À relancer si `KeyBindings.js`, `shared/rhythmSongs.js`,
+  `ProceduralTrack.js`, `ChartManager.js` ou `RhythmEngine.js` changent.
+
 ## Support mobile / tactile
 
-Les quatre modes sont jouables sur mobile/tablette (iOS/Android) en plus du clavier/souris,
+Les cinq modes sont jouables sur mobile/tablette (iOS/Android) en plus du clavier/souris,
 détecté automatiquement (`isMobileDevice()`, `src/game/DeviceManager.js`) — **jamais une
 réécriture des contrôles existants, une couche additive par-dessus** (exigence du projet).
 Aucun fichier de mode gameplay (`Player.js`, `Kart.js`, `Hero.js`, `FPSPlayer.js`,
-`AdventureMode.js`, `FPSMode.js`) n'a changé pour le déplacement/les actions à bouton —
-seuls `KartingMode.js`/`SuperHeroMode.js` ont une toute petite lecture analogique en plus
-(voir "Braquage/vol analogiques" plus bas), et aucun n'a changé pour savoir qu'un doigt
-existe.
+`AdventureMode.js`, `FPSMode.js`, `RhythmMode.js`) n'a changé pour le déplacement/les actions
+à bouton — seuls `KartingMode.js`/`SuperHeroMode.js` ont une toute petite lecture analogique en
+plus (voir "Braquage/vol analogiques" plus bas), et aucun n'a changé pour savoir qu'un doigt
+existe. Le mode Rythme suit le même principe pour ses lanes tactiles (voir "Mode Rythme") :
+`MobileControls.js` câble directement vers `mode.rhythmInput.pressLane(lane)` (même patron que
+`mode.tpCamera`/`mode.player.fpCamera` pour le drag caméra des autres modes), `RhythmMode.js`
+lui-même ne contient aucun code tactile.
 
 - **Détection (`DeviceManager.isMobileDevice()`)** : ne se fie jamais à un seul signal. Exige
   la présence de points de contact (`navigator.maxTouchPoints`/`'ontouchstart' in window`)
@@ -714,7 +914,16 @@ existe.
     suivi jusqu'au relâchement réel (pas de joystick "collé").
   - `TouchButton.js` — un `Set` de `pointerId` par bouton (pas juste un booléen) : si deux
     doigts touchent puis relâchent le même bouton dans un ordre quelconque, l'action ne se
-    relâche qu'une fois tous les doigts partis.
+    relâche qu'une fois tous les doigts partis. C'est aussi ce qui donne le multitouch
+    INTER-boutons (deux lanes différentes pressées en même temps, mode Rythme) "gratuitement" :
+    chaque `TouchButton` est indépendant, donc deux boutons différents suivent chacun leur
+    propre doigt sans se gêner. Callback optionnel `onDown(pointerId)`/`onUp(pointerId)` (mode
+    Rythme uniquement, voir "Mode Rythme") appelé en plus de `input.setTouchAction()`, jamais à
+    la place. `setPointerCapture` est enveloppé dans un `try/catch` : lève `NotFoundError` si le
+    navigateur ne reconnaît pas le `pointerId` comme un pointeur actif (jamais en usage tactile
+    réel, mais possible avec des évènements synthétiques — voir "Pièges connus") ; sans ce
+    filet, une exception non attrapée y interromprait le reste du gestionnaire AVANT
+    `_pointers.add()`/`classList.add('pressed')`, laissant le bouton silencieusement inerte.
   - `CameraTouchArea.js` — la zone de drag DÉDIÉE au regard/orbite (moitié droite de l'écran)
     demandée explicitement plutôt que "tout l'écran tourne la caméra" : ne connaît rien de
     Three.js, expose seulement `onDragStart`/`onDrag(dx,dy)`/`onDragEnd`, câblés par
@@ -732,8 +941,16 @@ existe.
     **aucun bouton RECHARGER** par exemple (`Weapons.js` n'a pas de mécanique de
     rechargement, l'arme tire tant que `ammo > 0`, rechargée par pickups). `showForMode(kind,
     mode)` reconstruit les boutons du mode et câble le drag caméra vers `mode.tpCamera`
-    (3 modes 3e personne) ou `mode.player.fpCamera` (FPS). `hide()` (appelée au même endroit
-    que les 4 HUD dans `hideAllScreens()`) cache tout ET relâche tout état actif (joystick,
+    (3 modes 3e personne), `mode.player.fpCamera` (FPS), ou rien du tout (mode Rythme, voir
+    `disableCameraZone` ci-dessous — pas de caméra pilotable). Une entrée `MODE_LAYOUTS` peut
+    définir un bouton via `{lane, ...}` plutôt que `{actionId, ...}` (mode Rythme uniquement) :
+    câblé vers `mode.rhythmInput.pressLane(lane)` au lieu de `input.setTouchAction()`, voir
+    "Mode Rythme". `disableJoystick`/`disableCameraZone` (flags optionnels par entrée de
+    `MODE_LAYOUTS`, `false` par défaut donc aucune régression pour les 4 layouts existants)
+    masquent joystick/zone de drag caméra pour un mode qui n'en a pas besoin — sans ça, un
+    doigt posé hors des 4 boutons de lane ferait quand même apparaître le joystick flottant
+    sous-jacent (voir `VirtualJoystick.js`, comportement "flottant" juste au-dessus). `hide()`
+    (appelée au même endroit que les 5 HUD dans `hideAllScreens()`) cache tout ET relâche tout état actif (joystick,
     boutons, drag en cours, `input.clearTouch()`) — jamais d'action tactile qui survit à un
     changement d'écran.
   - **Bouton pause universel** (`MobileControls.pauseButton`, top-centre, visible dans les 4
@@ -774,7 +991,7 @@ existe.
   déformées en rectangles arrondis au lieu de cercles, piège trouvé en l'écrivant),
   `touch-action: manipulation` (supprime le délai ~300ms avant `click`/le double-tap-zoom),
   `overscroll-behavior: none`. `env(safe-area-inset-*)` (encoche/Dynamic Island/barre système)
-  appliqué aux boutons tactiles, aux coins du HUD des 4 modes et aux `.screen`. **Indice
+  appliqué aux boutons tactiles, aux coins du HUD des 5 modes et aux `.screen`. **Indice
   paysage** (`#mobile-rotate-hint`) : CSS pur (`@media (orientation: portrait)`), pas de JS de
   détection de rotation à maintenir — scopé à `html[data-mobile="true"][data-in-game="true"]`,
   `data-in-game` posé par `main.js` au tout début de chaque `startXxx()` et remis à `"false"`
@@ -875,22 +1092,33 @@ fanfare courte en un-shot (`AudioManager.championshipWin()`), pas un 5e morceau 
 qu'un son déclenché par frame — voir "Système de course (karting)") : c'est un SFX, pas une piste
 `MusicEngine`, il tourne EN PLUS de la musique, pas à sa place.
 
+**Le mode Rythme n'appelle jamais `MusicEngine`/`startMusic()`** (pas de 5e preset) : la
+chanson jouée EST la musique du mode — elle a besoin de sa propre horloge précise
+(`AudioContext.currentTime`, voir "Mode Rythme") et non d'un fond sonore de boucle, un rôle
+différent de celui que joue `MusicEngine` pour les 4 autres modes. `RhythmClock` branche sa
+lecture sur `audio.musicGainNode` (même bus "Musique" que `MusicEngine`, réglable depuis
+OPTIONS → AUDIO) via `audio.getContext()`, sans passer par `MusicEngine` lui-même.
+
 ## Score et leaderboard arcade
 
 - **Générique par construction, pas N implémentations séparées** : `src/game/Leaderboard.js`
   (`LeaderboardStore`) ne connaît que des ids de chaîne (`GAME_IDS = ['adventure',
-  'karting-track1', 'karting-track2', 'karting-track3', 'superhero', 'fps']`) — ajouter un jeu (ou
-  un circuit karting de plus) un jour ne demande qu'un id de plus dans `GAME_IDS`/`GAME_LABELS`,
-  aucun autre code à toucher. `src/ui/LeaderboardUI.js` (l'overlay de saisie du pseudo + le rendu
-  du tableau top 10) ne connaît pas non plus les modes de jeu, seulement `LeaderboardStore` —
-  même patron que `ControlsMenu`/`AudioMenu` (DOM pur, pas de dépendance Three.js). **Karting a un
-  id de classement PAR CIRCUIT** (pas un seul `karting` générique, voir "Système de course
-  (karting)") : des temps de tour de circuits de longueurs différentes n'ont pas de sens comparés
-  dans le même top 10 — `main.js` calcule l'id (`karting-${trackId}`) au moment de soumettre le
-  score, pas via une table statique appState -> gameId comme les 3 autres modes
-  (`APP_STATE_TO_GAME_ID` exclut délibérément karting pour cette raison). Migration silencieuse :
-  d'anciennes entrées sous l'id `karting` (avant l'introduction des 3 circuits) restent en
-  `localStorage` mais ne sont plus jamais lues/écrites.
+  'karting-track1', 'karting-track2', 'karting-track3', 'superhero', 'fps', ...ids rhythm]`) —
+  ajouter un jeu (ou un circuit karting de plus) un jour ne demande qu'un id de plus dans
+  `GAME_IDS`/`GAME_LABELS`, aucun autre code à toucher. `src/ui/LeaderboardUI.js` (l'overlay de
+  saisie du pseudo + le rendu du tableau top 10) ne connaît pas non plus les modes de jeu,
+  seulement `LeaderboardStore` — même patron que `ControlsMenu`/`AudioMenu` (DOM pur, pas de
+  dépendance Three.js). **Karting a un id de classement PAR CIRCUIT** (pas un seul `karting`
+  générique, voir "Système de course (karting)") : des temps de tour de circuits de longueurs
+  différentes n'ont pas de sens comparés dans le même top 10 — `main.js` calcule l'id
+  (`karting-${trackId}`) au moment de soumettre le score, pas via une table statique appState ->
+  gameId comme les 3 autres modes de base (`APP_STATE_TO_GAME_ID` exclut délibérément karting
+  ET rhythm pour cette raison — voir "Mode Rythme" pour l'équivalent
+  `rhythmGameId(songId, difficulty)`). Migration silencieuse : d'anciennes entrées sous l'id
+  `karting` (avant l'introduction des 3 circuits) restent en `localStorage` mais ne sont plus
+  jamais lues/écrites. **Le mode Rythme pousse cette généricité un cran plus loin** : ses ids
+  (`rhythm-<songId>-<difficulté>`) ne sont pas énumérés à la main dans `leaderboardSchema.js`
+  mais générés depuis `shared/rhythmSongs.js` (`SONGS`) — voir "Mode Rythme".
 - **Persistance** : un seul objet `{ adventure: [...], 'karting-track1': [...], ..., superhero:
   [...], fps: [...] }` en `localStorage` (`retro-adventure-leaderboard-v1`, même convention de clé
   versionnée que `KeyBindings.js`/`AudioManager.js`), chaque tableau trié par score décroissant et
@@ -899,13 +1127,18 @@ qu'un son déclenché par frame — voir "Système de course (karting)") : c'est
   calcul vit dans `main.js` (`computeAdventureScore`/`computeKartingScore`) faute de données
   suffisantes dans les callbacks `onGameOver`/`onVictory`/`onFinish`/`onComplete` déjà existants
   de ces 3 modes (délibéré : aller chercher cet état interne aurait touché des fichiers qui
-  fonctionnaient déjà, voir règle "évite les refactorings massifs"). Le FPS fait exception et
-  calcule son propre score (`FPSMode._computeScore`, à partir de `this.stats` — kills, secret
-  trouvé, boss vaincu, dégâts reçus — incrémenté au fil du jeu déjà en cours) car le mode était de
-  toute façon en cours de modification pour le boss ; le score est alors transmis dans le payload
-  du callback (`onGameOver({ reason, score })`/`onVictory({ score })`) plutôt que recalculé
-  ailleurs. Formules volontairement simples (pas de multiplicateurs/combo) — voir le code pour le
-  détail exact de chaque formule plutôt que de le dupliquer ici (à tenir à jour à un seul endroit).
+  fonctionnaient déjà, voir règle "évite les refactorings massifs"). Le FPS et le mode Rythme
+  font exception et calculent leur propre score — `FPSMode._computeScore` (à partir de
+  `this.stats` — kills, secret trouvé, boss vaincu, dégâts reçus) car le mode était de toute
+  façon en cours de modification pour le boss ; `RhythmMode._resultPayload`/`ScoreManager.js`
+  (score/combo/précision/rang) parce que le mode est neuf et que la logique de score est déjà
+  intimement liée à `RhythmEngine` (aucune raison de la faire remonter jusqu'à `main.js`) — dans
+  les deux cas le score est transmis dans le payload du callback
+  (`onGameOver({ reason, score })`/`onVictory({ score })` pour le FPS,
+  `onComplete({ score, accuracy, maxCombo, counts, rank, time })`/`onGameOver({ ... })` pour le
+  Rythme) plutôt que recalculé ailleurs. Formules volontairement simples (pas de multiplicateurs
+  complexes) — voir le code pour le détail exact de chaque formule plutôt que de le dupliquer ici
+  (à tenir à jour à un seul endroit).
 - **Flux "NEW HIGH SCORE"** : chaque écran de fin de partie appelle `maybeOfferHighScore(gameId,
   score)` juste après son calcul — si `leaderboard.isHighScore(gameId, score)` (score > 0 ET
   au-dessus du 10e actuel), l'overlay `LeaderboardUI.promptHighScore()` s'affiche par-dessus et
@@ -928,16 +1161,27 @@ qu'un son déclenché par frame — voir "Système de course (karting)") : c'est
   patron que OPTIONS → CONTRÔLES. Karting insère un sous-écran de plus (`screen-leaderboard-
   karting-select`, un classement par circuit) entre la sélection et le top 10 : le bouton KARTING
   de l'écran de sélection principal (`btn-leaderboard-karting-open`, hors boucle `GAME_IDS` — ce
-  n'est pas un gameId) ouvre ce sous-écran plutôt qu'un top 10 directement. Quatre origines
-  possibles pour l'écran "top 10" (`leaderboardListBackTarget` dans `main.js` :
-  `'select'`/`'karting-select'`/`'menu'`/`'pause'`) : les boutons LEADERBOARD des 7 écrans de fin
-  de partie et le bouton LEADERBOARD du menu PAUSE sautent directement à l'étape finale (le jeu —
-  et pour karting, le circuit — est déjà connu) ; les 3 boutons `btn-leaderboard-karting-trackN`
-  utilisent `'karting-select'` (retour au sous-écran karting, pas à la sélection principale) ; les
-  écrans de fin reviennent au menu principal depuis la liste (via `goToMenu()`, jamais un simple
-  changement d'écran — voir "Pièges connus" pour le bug de scène/musique orpheline que ça
-  corrige), la pause ramène à l'écran PAUSE (`returnToPauseScreen()`) sans jamais abandonner la
-  partie en cours.
+  n'est pas un gameId) ouvre ce sous-écran plutôt qu'un top 10 directement. Le mode Rythme insère
+  DEUX sous-écrans (chanson puis difficulté — voir "Mode Rythme") : `btn-leaderboard-rhythm-open`
+  (également hors boucle `GAME_IDS`) ouvre `screen-leaderboard-rhythm-select`, peuplé
+  dynamiquement en JS depuis `SONGS` (pas des boutons statiques comme les 3 circuits karting —
+  le nombre de chansons est amené à grandir). **La boucle `for (const gameId of GAME_IDS)`**
+  qui câble le clic de chaque bouton `btn-leaderboard-<gameId>` **exclut explicitement les ids
+  `rhythm-*`** (`if (gameId.startsWith('rhythm-')) continue;`) : contrairement au karting, ils
+  n'ont pas de bouton statique correspondant dans le DOM (ils sont générés en JS) — sans cette
+  exclusion, `getElementById(...)` renverrait `null` pour chacun d'eux et `.addEventListener`
+  sur `null` ferait planter tout `main.js` au chargement. Plusieurs origines possibles pour
+  l'écran "top 10" (`leaderboardListBackTarget` dans `main.js` :
+  `'select'`/`'karting-select'`/`'rhythm-difficulty-select'`/`'menu'`/`'pause'`) : les boutons
+  LEADERBOARD des écrans de fin de partie et le bouton LEADERBOARD du menu PAUSE sautent
+  directement à l'étape finale (le jeu — et pour karting/rhythm, le circuit/la chanson+difficulté
+  — est déjà connu) ; les boutons `btn-leaderboard-karting-trackN` utilisent `'karting-select'`
+  (retour au sous-écran karting) et les boutons de difficulté du mode Rythme utilisent
+  `'rhythm-difficulty-select'` (retour au sous-écran de difficulté de la MÊME chanson, pas à la
+  liste des chansons) ; les écrans de fin reviennent au menu principal depuis la liste (via
+  `goToMenu()`, jamais un simple changement d'écran — voir "Pièges connus" pour le bug de
+  scène/musique orpheline que ça corrige), la pause ramène à l'écran PAUSE
+  (`returnToPauseScreen()`) sans jamais abandonner la partie en cours.
 - **Synchronisation serveur optionnelle** (`src/net/LeaderboardSync.js`, voir "Backend
   optionnel") : décore `LeaderboardStore` en gardant `getTop`/`isHighScore`/`submit`
   **synchrones** — `submit()` persiste en local d'abord (inchangé), puis pousse le score vers le
@@ -950,12 +1194,16 @@ qu'un son déclenché par frame — voir "Système de course (karting)") : c'est
 
 ## Règles concernant les assets
 
-- Aucun asset externe (image, modèle, son, musique) n'est utilisé, dans aucun des quatre modes.
-  Tout est généré par code (géométries Three.js assemblées en primitives, matériaux de couleur
-  unie ou texture procédurale via `CanvasTexture` pour le FPS — voir "Conventions de code",
-  WebAudio pour les sons ET la musique). C'est un choix délibéré (pas seulement historique) : il
-  élimine tout risque de droits d'auteur et garde le dépôt léger — voir
-  [ASSETS.md](./ASSETS.md) pour la justification complète et le tableau de suivi.
+- Aucun asset externe (image, modèle, son, musique) n'est utilisé PAR DÉFAUT, dans aucun des
+  cinq modes. Tout est généré par code (géométries Three.js assemblées en primitives, matériaux
+  de couleur unie ou texture procédurale via `CanvasTexture` pour le FPS/le karting — voir
+  "Conventions de code", WebAudio pour les sons ET la musique — y compris les 3 morceaux
+  intégrés du mode Rythme, voir "Mode Rythme"). C'est un choix délibéré (pas seulement
+  historique) : il élimine tout risque de droits d'auteur et garde le dépôt léger — voir
+  [ASSETS.md](./ASSETS.md) pour la justification complète et le tableau de suivi. **Exception
+  assumée et documentée** : le mode Rythme est conçu pour accueillir des mp3 ajoutés localement
+  par le joueur (`public/music/`, jamais committés — voir `docs/rhythm.md`) ; le jeu reste
+  100% jouable sans qu'aucun n'existe (voir ASSETS.md, "Exception assumée").
 - Si un vrai asset externe devient nécessaire un jour, il doit être : (1) sous une licence
   permettant explicitement la redistribution (CC0, CC-BY compatible, domaine public...), (2) placé
   dans `public/`, (3) documenté avec sa source et sa licence dans `ASSETS.md`. Ne jamais utiliser
@@ -973,17 +1221,23 @@ toute modification :
    l'absence de résonance caméra/joueur en aventure), et — partie E — la direction ABSOLUE
    gauche/droite contre la vraie matrice caméra Three.js (pas seulement des angles relatifs, voir
    "Pièges connus" pour pourquoi ça ne suffit pas). **Ne couvre pas le mode FPS** (souris/pointer
-   lock, hors du champ de ce script — vérifier le FPS manuellement, point 5bis ci-dessous). À
-   lancer systématiquement si `KeyBindings.js`, `InputManager.js`, `Player.js`,
-   `ThirdPersonCamera.js`, `KartingMode.js`, `SuperHeroMode.js`, `Kart.js` ou `Hero.js`
-   changent.
+   lock, hors du champ de ce script — vérifier le FPS manuellement, point 5bis ci-dessous) ni le
+   mode Rythme (voir `test:rhythm`, point 2ter ci-dessous). À lancer systématiquement si
+   `KeyBindings.js`, `InputManager.js`, `Player.js`, `ThirdPersonCamera.js`, `KartingMode.js`,
+   `SuperHeroMode.js`, `Kart.js` ou `Hero.js` changent.
 2bis. `npm run test:tracks` doit passer (script headless permanent,
    `scripts/verify-tracks.mjs`, voir "Système de course (karting)") : absence d'auto-intersection,
    grille de départ à 8, tour complet bouclé par chaque profil d'IA — sur les 3 circuits. À lancer
    systématiquement si un `controlPoints` de `src/modes/karting/tracks/*.js` change.
-3. `npm run dev`, ouvrir le jeu : le menu principal doit afficher les 4 boutons (AVENTURE,
-   KARTING, SUPER HERO, FPS) + OPTIONS. KARTING ouvre un sous-menu (COURSE RAPIDE / CHAMPIONNAT),
-   pas directement une course.
+2ter. `npm run test:rhythm` doit passer (script headless permanent, `scripts/verify-rhythm.mjs`,
+   voir "Mode Rythme") : actions `rhythmLane1-4` (codes/labels des deux presets), `GAME_IDS`
+   contient les ids rhythm attendus, validité des 9 charts intégrés, jugement PERFECT/GREAT/
+   GOOD/MISS aux limites exactes, indépendance au framerate. À lancer systématiquement si
+   `KeyBindings.js`, `shared/rhythmSongs.js`, `ProceduralTrack.js`, `ChartManager.js` ou
+   `RhythmEngine.js` changent.
+3. `npm run dev`, ouvrir le jeu : le menu principal doit afficher les 5 boutons (AVENTURE,
+   KARTING, SUPER HERO, FPS, RHYTHM) + OPTIONS. KARTING ouvre un sous-menu (COURSE RAPIDE /
+   CHAMPIONNAT), pas directement une course.
 4. **Mode Aventure** : déplacement/course/saut/attaque, un précipice, la plateforme mobile et
    celle qui tombe, un ennemi de chaque type, une chute mortelle + respawn, la victoire.
 5. **Mode Karting** :
@@ -1029,33 +1283,50 @@ toute modification :
    déclenche la victoire après le court délai prévu (le niveau ne doit **pas** pouvoir être fini
    sans le vaincre), une mort du joueur (combat ET chute dans le vide) affiche ÉLIMINÉ avec un
    score, et la victoire affiche ZONE SÉCURISÉE avec un score cohérent (kills/secret/boss/dégâts).
-6. Échap doit mettre en pause dans les quatre modes et permettre de reprendre exactement où on en
-   était (position, vitesse, chrono/tours/mission, vie/munitions en FPS) ; en FPS, la souris doit
-   se re-capturer automatiquement en cliquant CONTINUER (sans avoir à recliquer sur le canvas).
+5ter. **Mode Rythme** : depuis RHYTHM → une carte par chanson (3 morceaux intégrés), chaque
+   difficulté (EASY/NORMAL/HARD) doit se lancer directement au clic — indicateur "CHARGEMENT..."
+   visible brièvement (synthèse audio, voir "Mode Rythme") puis décompte 3-2-1, notes qui filent
+   vers la ligne de jugement, Q/S/D/F (azerty) ou A/S/D/F (qwerty) déclenchent un jugement
+   PERFECT/GREAT/GOOD visible + un flash/particules à la bonne lane ; une note ratée (MISS) casse
+   le combo et réduit la jauge de vie ; SCORE/COMBO/ACCURACY et la barre de progression avancent
+   de façon cohérente ; laisser la vie tomber à 0 affiche GAME OVER, terminer une chanson affiche
+   SONG COMPLETE (rang + PERFECT/GREAT/GOOD/MISS détaillés) ; RETRY/NEXT SONG/SONG SELECT/MAIN
+   MENU doivent tous fonctionner sans laisser de scène orpheline (relancer plusieurs fois de
+   suite ne doit pas ralentir/planter le jeu). Le score doit rester cohérent qu'on tape
+   parfaitement ou qu'on ne tape jamais (0 partout, pas d'erreur).
+6. Échap doit mettre en pause dans les cinq modes et permettre de reprendre exactement où on en
+   était (position, vitesse, chrono/tours/mission, vie/munitions en FPS, score/combo/vie en
+   Rythme) ; en FPS, la souris doit se re-capturer automatiquement en cliquant CONTINUER (sans
+   avoir à recliquer sur le canvas).
 7. Maintenir R ~0.6s pendant une partie doit afficher l'indicateur de progression puis
    recommencer une fois le seuil atteint (relâcher avant annule) ; une simple pression sur R depuis
-   le menu pause doit recommencer immédiatement — dans les quatre modes.
+   le menu pause doit recommencer immédiatement — dans les cinq modes.
 8. AZERTY (Z=avancer, S=reculer, Q=gauche, D=droite, R=recommencer) ET QWERTY doivent fonctionner
-   dans les quatre modes ; un rebinding personnalisé dans OPTIONS → CONTRÔLES doit être respecté
-   par les quatre.
-9. OPTIONS → CONTRÔLES : la liste (14 actions désormais, avec les actions FPS) doit défiler si
-   besoin et le bouton ← RETOUR (en bas de la liste) doit toujours être atteignable et ramener à
-   OPTIONS, lui-même ramenant au menu principal ou à la pause selon d'où OPTIONS a été ouvert —
-   voir "Pièges connus" pour le bug de débordement que ça a corrigé.
+   dans les cinq modes (Rythme : Q/S/D/F azerty, A/S/D/F qwerty) ; un rebinding personnalisé dans
+   OPTIONS → CONTRÔLES doit être respecté par les cinq.
+9. OPTIONS → CONTRÔLES : la liste (18 actions désormais, avec les actions FPS et Rythme) doit
+   défiler si besoin et le bouton ← RETOUR (en bas de la liste) doit toujours être atteignable et
+   ramener à OPTIONS, lui-même ramenant au menu principal ou à la pause selon d'où OPTIONS a été
+   ouvert — voir "Pièges connus" pour le bug de débordement que ça a corrigé.
 10. **Leaderboard** : depuis le menu principal, LEADERBOARD → un jeu → top 10 (vide au premier
     lancement) → ← RETOUR (deux niveaux) ; pour KARTING, un niveau de plus (← RETOUR à trois
     niveaux) : LEADERBOARD → KARTING → un des 3 circuits → top 10 → ← RETOUR ramène au sous-écran
-    des 3 circuits, pas à la sélection principale. Terminer une course avec un temps qui entre
-    dans le top 10 **du bon circuit** doit afficher l'overlay NEW HIGH SCORE ; taper 3-6
-    caractères alphanumériques, Retour arrière pour corriger, Entrée pour valider (désactivé sous
-    3 caractères), Échap pour annuler sans enregistrer. Le score doit apparaître dans le bon
-    classement (jamais celui d'un autre jeu NI d'un autre circuit karting), rester après un
-    rechargement de page (`localStorage`), et le bouton LEADERBOARD de chaque écran de fin de
-    partie doit ouvrir directement le classement du jeu (et, pour karting, du circuit) concerné.
-    Le bouton LEADERBOARD du menu PAUSE doit ouvrir directement le classement du jeu/circuit en
-    pause et "← RETOUR" doit ramener à la pause (pas au menu) sans avoir interrompu la partie.
+    des 3 circuits, pas à la sélection principale. Pour RHYTHM, DEUX niveaux de plus (← RETOUR à
+    quatre niveaux) : LEADERBOARD → RHYTHM → une des chansons → une des 3 difficultés → top 10 →
+    ← RETOUR ramène au sous-écran de difficulté de la MÊME chanson (pas à la liste des chansons).
+    Terminer une course/chanson avec un score qui entre dans le top 10 **du bon
+    circuit/chanson+difficulté** doit afficher l'overlay NEW HIGH SCORE (Rythme : sans ligne
+    TIME, voir "Mode Rythme") ; taper 3-6 caractères alphanumériques, Retour arrière pour
+    corriger, Entrée pour valider (désactivé sous 3 caractères), Échap pour annuler sans
+    enregistrer. Le score doit apparaître dans le bon classement (jamais celui d'un autre jeu NI
+    d'un autre circuit karting/chanson+difficulté rythme), rester après un rechargement de page
+    (`localStorage`), et le bouton LEADERBOARD de chaque écran de fin de partie doit ouvrir
+    directement le classement du jeu (et, pour karting/rythme, du circuit/de la chanson+
+    difficulté) concerné. Le bouton LEADERBOARD du menu PAUSE doit ouvrir directement le
+    classement du jeu/circuit/chanson+difficulté en pause et "← RETOUR" doit ramener à la pause
+    (pas au menu) sans avoir interrompu la partie.
 11. **Backend optionnel** (voir "Backend optionnel", `docs/backend.md`) : `npm run test:city` et
-    `npm run test:server` doivent passer. Manuellement, serveur ÉTEINT : les 4 modes se lancent
+    `npm run test:server` doivent passer. Manuellement, serveur ÉTEINT : les 5 modes se lancent
     normalement, Super-héros affiche brièvement "CHARGEMENT DE LA VILLE..." puis charge la ville
     de repli (seed par défaut) sans erreur visible. Serveur ALLUMÉ (`npm run server` dans un 2e
     terminal après `npm install --prefix server`) : Super-héros charge une disposition
@@ -1073,12 +1344,17 @@ toute modification :
     tourne UNIQUEMENT en glissant dans la zone dédiée à droite (jamais au tap sur un bouton
     d'action, jamais en touchant le joystick), les boutons d'action correspondent à ce qui est
     listé dans "Contrôles multi-modes" pour le mode en cours (aucun bouton RECHARGER en FPS),
-    le bouton pause (haut-centre) ouvre le menu PAUSE dans les 4 modes, relâcher un doigt
+    le bouton pause (haut-centre) ouvre le menu PAUSE dans les 5 modes, relâcher un doigt
     n'importe où (y compris hors de son bouton/joystick d'origine) arrête bien l'action
     correspondante sans qu'elle reste "collée". **Karting** : le joystick ne pilote QUE le
     braquage (un mouvement vertical du pouce ne doit PAS accélérer/freiner), GAZ/FREIN sont des
     boutons séparés, le virage doit être visiblement progressif (pas juste 3 états gauche/
-    centre/droite). **Menus/leaderboard/OPTIONS → CONTRÔLES** : tous les boutons doivent être
+    centre/droite). **Rythme** : ni joystick ni zone de drag caméra visibles (aucun des deux
+    n'a de sens pour ce mode), les 4 boutons de lane sont en rangée basse, alignés avec les
+    lanes de la scène 3D en dessous ; **plusieurs lanes pressées EN MÊME TEMPS** (accord à 2
+    doigts ou plus) doivent toutes les deux déclencher un jugement — c'est le cas d'usage
+    multitouch le plus exigeant du projet (voir "Support mobile / tactile", multitouch
+    inter-boutons). **Menus/leaderboard/OPTIONS → CONTRÔLES** : tous les boutons doivent être
     facilement atteignables au doigt ; CONTRÔLES affiche le panneau "TOUCH CONTROLS" (pas la
     liste de rebinding clavier) sur mobile. **Orientation** : tourner l'appareil en portrait
     pendant une partie doit afficher l'indice "TOURNEZ VOTRE APPAREIL" (pas sur le menu
@@ -1386,3 +1662,41 @@ toute modification :
   propre taille : l'exclure explicitement de toute règle globale `min-height`/`min-width` sur
   `button`, ne pas compter sur `height`/`width` pour "gagner" contre un `min-height` d'une
   autre règle.
+- **Mode Rythme — chargement audio asynchrone silencieux, trouvé en testant dans un vrai
+  navigateur (headless Chromium), pas en relisant le code** : `RhythmMode._init()` attend
+  `loadSongChart()`/`clock.load()` (synthèse `OfflineAudioContext` pour un morceau intégré)
+  avant de passer `ready = true`. Une première version de `RhythmHUD.update()` faisait
+  `if (!state.ready) return;` — sans aucun retour visuel, ce qui est resté invisible en
+  développement rapide (le rendu local terminait en dessous de la seconde) mais s'est révélé
+  bien réel en testant dans un navigateur réellement contraint (rendu logiciel, headless) : la
+  synthèse a pris **jusqu'à ~10 secondes**, pendant lesquelles l'écran restait figé sur le
+  décor sans le moindre signe de chargement — exactement le genre de "ça a l'air cassé/gelé"
+  qu'un joueur sur un appareil modeste (notamment mobile) pourrait rencontrer. Corrigé en
+  réutilisant l'élément de décompte (`#rhythm-countdown`) pour afficher "CHARGEMENT..." tant
+  que `!state.ready` (même raisonnement que `#hero-loading-indicator` pour le mode
+  Super-héros, voir "Backend optionnel") plutôt que d'ajouter un troisième indicateur.
+  **Règle** : pour tout `_init()` asynchrone d'un mode (chargement réseau OU calcul lourd
+  côté client), toujours prévoir un retour visuel immédiat dès le premier frame — ne jamais se
+  fier au temps de chargement observé en développement local pour juger si c'est nécessaire.
+- **`setPointerCapture` peut lever une exception qui avorte silencieusement le reste d'un
+  gestionnaire `pointerdown`, trouvé en écrivant un test headless de multitouch (Playwright,
+  évènements `PointerEvent` synthétiques) pour le mode Rythme** : `TouchButton._onDown`
+  appelait `this.el.setPointerCapture(e.pointerId)` avant `this._pointers.add()`/
+  `classList.add('pressed')`/`_setActions(true)` — en usage tactile réel, le `pointerId` vient
+  toujours d'un contact matériel actif reconnu par le navigateur, donc l'appel réussit
+  systématiquement (ce piège était donc resté invisible sur les 4 modes existants, testés
+  uniquement à la main sur de vrais appareils). Mais un `PointerEvent` construit
+  synthétiquement (`new PointerEvent('pointerdown', { pointerId: 101, ... })`, la seule façon
+  de tester un scénario multitouch de façon fiable et reproductible sans dépendre d'un vrai
+  écran tactile ni d'une émulation CDP peu fiable dans ce projet, voir `.claude/skills/testing/`)
+  n'est PAS enregistré comme un pointeur actif côté navigateur : `setPointerCapture` lève alors
+  `NotFoundError`, une exception non attrapée qui interrompt le reste de `_onDown` avant que
+  l'état du bouton n'ait pu être mis à jour — le bouton restait silencieusement inerte, aucune
+  action déclenchée, aucune erreur visible dans le flux normal du jeu (juste un warning navigateur
+  dans la console). Corrigé en enveloppant l'appel dans un `try/catch` (la capture n'est qu'un
+  confort — continuer de suivre un doigt qui dérive hors de l'élément — jamais une condition du
+  reste de la logique). **Règle** : toute API navigateur qui peut lever selon l'état runtime
+  (pointeur/contexte/permission...) et qui n'est pas au tout début d'un gestionnaire doit être
+  protégée si son échec ne doit pas bloquer le reste du gestionnaire — un simple `try/catch`
+  suffit, mais l'oubli est invisible tant que le test ne couvre que le chemin "heureux" (ici :
+  un vrai doigt sur un vrai écran).

@@ -30,6 +30,17 @@ export const ACTIONS = [
   { id: 'weaponSlot1', label: 'Arme 1' },
   { id: 'weaponSlot2', label: 'Arme 2' },
   { id: 'weaponSlot3', label: 'Arme 3' },
+  // Mode Rythme uniquement (voir CLAUDE.md, section "Mode Rythme") : 4 lanes. `code`
+  // identique dans les deux presets (comme le reste de ce fichier) choisi pour que la touche
+  // AZERTY affichée soit exactement Q/S/D/F (demande explicite) — voir le commentaire sur
+  // LAYOUT_PRESETS.azerty.rhythmLane1 plus bas pour le détail du mapping physique. Ne sont
+  // JAMAIS lues par polling isDown()/consume() pour le jugement des notes (voir
+  // RhythmInput.js — timestamp précis requis, pas un sondage par frame) ; seul le rebinding
+  // (ce fichier + ControlsMenu.js) passe par l'abstraction standard, comme toute autre action.
+  { id: 'rhythmLane1', label: 'Rythme — Lane 1' },
+  { id: 'rhythmLane2', label: 'Rythme — Lane 2' },
+  { id: 'rhythmLane3', label: 'Rythme — Lane 3' },
+  { id: 'rhythmLane4', label: 'Rythme — Lane 4' },
   // Action globale, gérée par main.js (pas par les modes) : recommencer la partie en
   // cours. Maintenue ~0.6s pendant le jeu (anti-appui accidentel), immédiate depuis le
   // menu pause — voir CLAUDE.md, section "Recommencer (R)".
@@ -57,6 +68,13 @@ export const LAYOUT_PRESETS = {
     weaponSlot1: { code: 'Digit1', label: '1' },
     weaponSlot2: { code: 'Digit2', label: '2' },
     weaponSlot3: { code: 'Digit3', label: '3' },
+    // Mode Rythme : `code:'KeyA'` est la touche physique qui affiche "A" sur un clavier
+    // QWERTY (référentiel de `code`, voir en-tête de fichier) — le schéma QWERTY obtenu est
+    // donc A/S/D/F, la disposition "maison" standard des jeux de rythme sur ce layout.
+    rhythmLane1: { code: 'KeyA', label: 'A' },
+    rhythmLane2: { code: 'KeyS', label: 'S' },
+    rhythmLane3: { code: 'KeyD', label: 'D' },
+    rhythmLane4: { code: 'KeyF', label: 'F' },
   },
   azerty: {
     moveForward: { code: 'KeyW', label: 'Z' },
@@ -73,6 +91,24 @@ export const LAYOUT_PRESETS = {
     weaponSlot1: { code: 'Digit1', label: '1' },
     weaponSlot2: { code: 'Digit2', label: '2' },
     weaponSlot3: { code: 'Digit3', label: '3' },
+    // Mode Rythme (voir CLAUDE.md, section "Mode Rythme") : demande explicite du projet —
+    // Q/S/D/F en AZERTY. `code:'KeyA'` est la touche physique qui affiche "Q" sur un clavier
+    // AZERTY (même règle que `moveLeft` ci-dessus : `code:'KeyA'` -> label "Q" en azerty) ;
+    // S/D/F sont à la même position physique dans les deux layouts (rangée du milieu
+    // identique QWERTY/AZERTY), d'où `code:'KeyS'/'KeyD'/'KeyF'` inchangés. Même `code` que
+    // le preset qwerty ci-dessus pour rhythmLane1 (KeyA) : seule la touche physique compte,
+    // voir la règle générale en tête de fichier ("Z/S inversés"). Note : `code:'KeyA'` est
+    // AUSSI le binding par défaut de `moveLeft` (label "Q" en azerty également, voir plus
+    // haut) — chevauchement inévitable et sans conséquence pratique : ce n'est jamais la
+    // même touche physique "Q" qui est *demandée* pour deux rôles à la fois, c'est que
+    // "tourner à gauche" (3 autres modes) et "lane 1" (mode Rythme) ne sont JAMAIS lus par le
+    // même mode en même temps. Pas un conflit à corriger (findConflict()/rebind() dans
+    // KeyBindingsStore le géreraient de toute façon si le joueur rebindait manuellement l'une
+    // des deux actions sur une touche déjà prise).
+    rhythmLane1: { code: 'KeyA', label: 'Q' },
+    rhythmLane2: { code: 'KeyS', label: 'S' },
+    rhythmLane3: { code: 'KeyD', label: 'D' },
+    rhythmLane4: { code: 'KeyF', label: 'F' },
   },
 };
 

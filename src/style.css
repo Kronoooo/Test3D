@@ -1074,6 +1074,260 @@ button:active {
 }
 
 /* ============================================================================
+   Mode Rythme — voir CLAUDE.md, "Mode Rythme".
+   ============================================================================ */
+
+/* --- RHYTHM SELECT (src/ui/RhythmSongSelect.js) --- */
+.rhythm-song-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.8rem;
+  max-width: 34rem;
+  width: 90vw;
+  max-height: 46vh;
+  overflow-y: auto;
+  padding: 0.2rem;
+}
+
+.rhythm-song-card {
+  background: rgba(255, 255, 255, 0.05);
+  border: 2px solid #3a3560;
+  padding: 0.7rem 1rem;
+  text-align: left;
+}
+
+.rhythm-song-title {
+  font-size: 1.15rem;
+  color: #ffd400;
+  letter-spacing: 0.08rem;
+}
+
+.rhythm-song-meta {
+  font-size: 0.7rem;
+  color: #8878b8;
+  margin-bottom: 0.5rem;
+}
+
+.rhythm-difficulty-row {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.rhythm-difficulty-btn {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.15rem;
+  padding: 0.5rem 0.3rem;
+  font-size: 0.85rem;
+  letter-spacing: 0.05rem;
+}
+
+.rhythm-difficulty-easy {
+  background: #2d9dff;
+  box-shadow: 4px 4px 0 #103a6e;
+}
+.rhythm-difficulty-normal {
+  background: #ffb020;
+  box-shadow: 4px 4px 0 #7a4c00;
+  color: #201d38;
+}
+.rhythm-difficulty-hard {
+  background: #ff2d55;
+  box-shadow: 4px 4px 0 #7a0018;
+}
+
+.rhythm-difficulty-best {
+  font-size: 0.6rem;
+  opacity: 0.85;
+  font-variant-numeric: tabular-nums;
+}
+
+.rhythm-calibration {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  font-size: 0.75rem;
+  color: #b8a8ff;
+}
+
+.rhythm-calibration-row {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  justify-content: center;
+}
+
+.rhythm-offset-btn {
+  padding: 0.2rem 0.7rem;
+  font-size: 1rem;
+  box-shadow: 3px 3px 0 #10306e;
+}
+
+.rhythm-offset-value {
+  min-width: 5rem;
+  font-variant-numeric: tabular-nums;
+  color: #4dd2ff;
+}
+
+/* --- HUD Rythme (RhythmHUD.js) --- */
+#rhythm-hud {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 5;
+  color: #fff;
+  text-shadow: 2px 2px 0 #000;
+}
+
+.rhythm-song-title-hud {
+  position: absolute;
+  top: 1rem;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 0.9rem;
+  letter-spacing: 0.1rem;
+  color: #b8a8ff;
+}
+
+.rhythm-hud-top-left {
+  position: absolute;
+  top: 1rem;
+  left: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+}
+
+.rhythm-hud-top-right {
+  position: absolute;
+  top: 1rem;
+  right: 1rem;
+  text-align: right;
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+}
+
+.rhythm-score-value,
+.rhythm-accuracy-value {
+  font-size: 1.6rem;
+  color: #ffd400;
+  font-variant-numeric: tabular-nums;
+}
+
+.rhythm-combo-wrap {
+  position: absolute;
+  top: 38%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0;
+}
+
+.rhythm-combo-value {
+  font-size: 3.4rem;
+  color: #4dd2ff;
+  text-shadow: 3px 3px 0 #0a4560, 0 0 16px rgba(77, 210, 255, 0.7);
+  line-height: 1;
+}
+
+.rhythm-combo-label {
+  font-size: 0.8rem;
+  letter-spacing: 0.3rem;
+  color: #4dd2ff;
+}
+
+.rhythm-judgment-text {
+  position: absolute;
+  top: 58%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  font-size: 2rem;
+  letter-spacing: 0.1rem;
+  animation: rhythmJudgmentPop 0.35s ease-out;
+}
+
+@keyframes rhythmJudgmentPop {
+  0% { transform: translate(-50%, -50%) scale(1.5); opacity: 0; }
+  40% { opacity: 1; }
+  100% { transform: translate(-50%, -50%) scale(1); opacity: 1; }
+}
+
+.rhythm-judgment-perfect { color: #4dffb8; text-shadow: 2px 2px 0 #007a54; }
+.rhythm-judgment-great { color: #4dd2ff; text-shadow: 2px 2px 0 #0a4560; }
+.rhythm-judgment-good { color: #ffd400; text-shadow: 2px 2px 0 #7a5c00; }
+.rhythm-judgment-miss { color: #ff5252; text-shadow: 2px 2px 0 #7a0018; }
+
+.rhythm-countdown {
+  position: absolute;
+  top: 40%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  font-size: 6rem;
+  color: #ffd400;
+  text-shadow: 4px 4px 0 #7a5c00;
+  white-space: nowrap;
+}
+
+/* Etat "CHARGEMENT..." (voir RhythmHUD.js) : même élément que le décompte 3-2-1, mais un mot
+   entier ne peut pas tenir à 6rem sans déborder — police nettement plus petite pour ce texte
+   uniquement, restaurée dès que le décompte numérique démarre. */
+.rhythm-countdown.rhythm-countdown-loading {
+  font-size: 1.3rem;
+  letter-spacing: 0.15rem;
+}
+
+.rhythm-life-track,
+.rhythm-progress-track {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(70vw, 30rem);
+  height: 0.5rem;
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.3);
+}
+
+.rhythm-life-track {
+  bottom: 2.6rem;
+}
+
+.rhythm-progress-track {
+  bottom: 1.6rem;
+}
+
+.rhythm-life-fill,
+.rhythm-progress-fill {
+  height: 100%;
+  width: 100%;
+  transform-origin: left center;
+  transition: transform 0.1s linear;
+}
+
+.rhythm-life-fill {
+  background: linear-gradient(90deg, #ff2d55, #ffd400, #4dffb8);
+}
+
+.rhythm-progress-fill {
+  background: #4dd2ff;
+}
+
+/* --- Ecran de fin (SONG COMPLETE / GAME OVER) --- */
+.rhythm-rank {
+  font-size: 3.5rem;
+  color: #ffd400;
+  text-shadow: 3px 3px 0 #7a5c00, 0 0 20px rgba(255, 212, 0, 0.6);
+}
+
+.rhythm-results-counts .run-stat-value {
+  font-size: 1.3rem;
+}
+
+/* ============================================================================
    Support mobile / tactile — voir CLAUDE.md, "Support mobile / tactile".
    TOUT ce bloc est scopé sous html[data-mobile="true"] (posé une seule fois par main.js
    via isMobileDevice(), voir DeviceManager.js) : zéro impact visuel/comportemental sur
@@ -1280,6 +1534,55 @@ html[data-mobile="true"] .fps-hud-bottom {
 }
 .mobile-btn-weapon3 {
   right: calc(7rem + var(--safe-r));
+}
+
+/* Mode Rythme (voir MobileControls.js, MODE_LAYOUTS.rhythm) : 4 boutons en rangée basse,
+   centrés, pas le cluster diagonal des autres modes — chaque lane occupe une largeur égale
+   de l'écran, alignée avec la ligne de jugement de la scène 3D en dessous. Couleurs alignées
+   sur LANE_COLORS (NoteManager.js/RhythmHUD) pour que le doigt associe visuellement chaque
+   bouton à sa lane de notes. */
+.mobile-btn-lane1,
+.mobile-btn-lane2,
+.mobile-btn-lane3,
+.mobile-btn-lane4 {
+  width: clamp(56px, 18vw, 84px);
+  height: clamp(56px, 18vw, 84px);
+  border-radius: 0.6rem;
+  font-size: 1.3rem;
+  bottom: calc(1.4rem + var(--safe-b));
+}
+.mobile-btn-lane1 {
+  left: calc(50% - 2 * (clamp(56px, 18vw, 84px) + 0.6rem) + 0.3rem);
+  background: rgba(255, 61, 122, 0.55);
+  box-shadow: 4px 4px 0 rgba(122, 0, 45, 0.55);
+}
+.mobile-btn-lane1.pressed {
+  background: rgba(255, 61, 122, 0.85);
+}
+.mobile-btn-lane2 {
+  left: calc(50% - (clamp(56px, 18vw, 84px) + 0.6rem) + 0.3rem);
+  background: rgba(51, 224, 255, 0.55);
+  box-shadow: 4px 4px 0 rgba(0, 80, 92, 0.55);
+}
+.mobile-btn-lane2.pressed {
+  background: rgba(51, 224, 255, 0.85);
+}
+.mobile-btn-lane3 {
+  left: calc(50% + 0.3rem);
+  background: rgba(255, 226, 61, 0.55);
+  color: #201d38;
+  box-shadow: 4px 4px 0 rgba(122, 92, 0, 0.55);
+}
+.mobile-btn-lane3.pressed {
+  background: rgba(255, 226, 61, 0.85);
+}
+.mobile-btn-lane4 {
+  left: calc(50% + (clamp(56px, 18vw, 84px) + 0.6rem) + 0.3rem);
+  background: rgba(143, 91, 255, 0.55);
+  box-shadow: 4px 4px 0 rgba(45, 0, 122, 0.55);
+}
+.mobile-btn-lane4.pressed {
+  background: rgba(143, 91, 255, 0.85);
 }
 
 /* Bouton pause universel (voir MobileControls.js) : top-centre, à l'écart du HUD (coins) et

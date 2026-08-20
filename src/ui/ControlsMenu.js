@@ -59,7 +59,9 @@ export class ControlsMenu {
     actionsEl.innerHTML = '';
     for (const action of ACTIONS) {
       const label = TOUCH_ACTION_LABELS[action.id];
-      if (!label) continue; // moveForward/Left/Backward/Right (joystick) et restart (hors-jeu) exclus
+      if (!label) continue; // moveForward/Left/Backward/Right (joystick), restart (hors-jeu) et
+      // rhythmLane1-4 (déjà listées comme 4 boutons de lane dédiés en jeu, voir
+      // MobileControls.js MODE_LAYOUTS.rhythm — pas la peine de les répéter ici) exclues
       const span = document.createElement('span');
       span.textContent = label;
       actionsEl.appendChild(span);

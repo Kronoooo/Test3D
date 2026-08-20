@@ -41,6 +41,8 @@ jour (licence CC0/domaine public/redistribution explicitement autorisée uniquem
 | Signalétique de danger FPS (panneau, rayures) | `THREE.CanvasTexture` dessinée par code, pas de fichier image | `src/modes/fps/FPSLevel.js` (`warningSignTexture()`, `hazardStripeTexture()`) |
 | Musique (house piano) | Synthèse WebAudio en temps réel (oscillateurs + bruit filtré), pas de fichier audio | `src/audio/MusicEngine.js` |
 | Effets sonores (saut, collecte, attaque, menu, course...) | Synthèse WebAudio (oscillateurs/bruit), générés à l'appel | `src/audio/AudioManager.js` |
+| Décor du mode Rythme (tunnel néon, lanes, notes, arches d'arrière-plan) | Primitives Three.js (Box/Torus) + `InstancedMesh` pour les notes, matériaux de couleur unie + `emissive` (pas de texture — le rendu "néon" vient de l'émissif, pas d'un asset) | `src/modes/rhythm/RhythmMode.js`, `NoteManager.js` |
+| Les 3 morceaux intégrés du mode Rythme (audio + charts de notes) | Synthèse WebAudio hors-ligne (`OfflineAudioContext`, aucun fichier) pour l'audio ; charts JSON **générés** (committés, pas écrits à la main) depuis la même grille rythmique que l'audio, garantissant la synchronisation | `src/modes/rhythm/ProceduralTrack.js`, `public/charts/*/*.json` (voir `scripts/generate-rhythm-charts.mjs`) |
 
 ## Musique procédurale : pourquoi pas un fichier audio téléchargé
 
@@ -52,6 +54,19 @@ avec confiance ici. Plutôt que d'intégrer un fichier dont la licence serait in
 piano en accords) : deux presets (BPM et intensité différents pour aventure/karting), et surtout
 **aucune coupure de boucle possible** puisque rien n'est lu depuis un fichier borné — la musique
 est composée note par note en continu tant que le mode tourne.
+
+## Exception assumée : mp3 personnels du mode Rythme
+
+Le mode Rythme est **conçu dès le départ** pour accueillir des morceaux mp3 ajoutés par
+l'utilisateur (voir `docs/rhythm.md`) — c'est une exception délibérée et documentée à la règle
+"aucun asset externe", pas un oubli : le jeu reste 100% jouable sans qu'aucun mp3 n'existe
+(3 morceaux intégrés, audio **synthétisé**, voir tableau ci-dessus), et `public/music/`
+reste vide dans le dépôt (`.gitkeep` uniquement — aucun fichier binaire committé). Si
+l'utilisateur ajoute ses propres fichiers dans `public/music/`, c'est lui qui est responsable
+d'en détenir les droits (usage personnel local, pas un contenu distribué avec le dépôt) — pas
+la même situation qu'un asset qu'on committerait au projet lui-même (voir procédure
+"Si un asset externe est ajouté un jour" ci-dessous, qui elle concerne un asset embarqué DANS
+le dépôt).
 
 ## Si un asset externe est ajouté un jour
 

@@ -52,6 +52,27 @@ const MODE_LAYOUTS = {
       { actionId: 'weaponSlot3', label: '3', slot: 'weapon3' },
     ],
   },
+  // Mode Rythme (voir CLAUDE.md, "Mode Rythme") : ni déplacement ni caméra pilotable, donc
+  // `disableJoystick`/`disableCameraZone` (voir showForMode ci-dessous — flags additifs,
+  // absents des 4 autres layouts donc aucune régression pour eux). 4 boutons "lane" en
+  // rangée basse plutôt que le cluster diagonal habituel des .mobile-btn-primary/secondary/...
+  // (voir style.css, .mobile-btn-lane1-4) — chacun garde son propre Set de pointerId
+  // (TouchButton) donc le multitouch inter-lanes fonctionne "gratuitement" (plusieurs doigts
+  // sur des boutons différents en même temps, voir CLAUDE.md "Support mobile / tactile").
+  // `lane` (pas `actionId`) : câblé par _rebuildButtons ci-dessous directement vers
+  // RhythmInput.pressLane(lane), pas vers input.setTouchAction() — un jeu de rythme a besoin
+  // de l'horodatage précis de TouchButton.onDown, pas d'un isDown() sondé à la frame (voir
+  // RhythmInput.js).
+  rhythm: {
+    disableJoystick: true,
+    disableCameraZone: true,
+    buttons: [
+      { lane: 0, label: '1', slot: 'lane1' },
+      { lane: 1, label: '2', slot: 'lane2' },
+      { lane: 2, label: '3', slot: 'lane3' },
+      { lane: 3, label: '4', slot: 'lane4' },
+    ],
+  },
 };
 
 // Orchestrateur unique, construit une fois par main.js (voir CLAUDE.md, "Support mobile /
@@ -115,24 +136,41 @@ export class MobileControls {
     if (!layout) return;
 
     this._currentKind = kind;
-    this.joystick.axisLock = layout.joystickAxisLock;
-    this._rebuildButtons(layout.buttons);
-    this._wireCameraDrag(kind, mode);
+    // `disableJoystick`/`disableCameraZone` (mode Rythme uniquement, voir MODE_LAYOUTS) :
+    // masque la zone ET coupe ses évènements pointeur (`pointer-events`, pas seulement
+    // visuel) — sans ça un doigt posé en dehors des boutons de lane dans la zone gauche
+    // ferait quand même apparaître le joystick flottant par-dessous (voir
+    // VirtualJoystick.js, "flottant" = se positionne sous le premier pointerdown reçu par sa
+    // zone). Les 4 layouts existants ne passent jamais ces flags -> comportement inchangé
+    // (le `false` par défaut de `?? false` restaure explicitement les zones actives si un
+    // mode précédent les avait désactivées).
+    this.joystickZone.classList.toggle('hidden', !!layout.disableJoystick);
+    this.cameraZone.classList.toggle('hidden', !!layout.disableCameraZone);
+    this.joystick.axisLock = layout.joystickAxisLock ?? 'both';
+    this._rebuildButtons(layout.buttons, mode);
+    this._wireCameraDrag(kind, mode, layout);
 
     this.root.classList.remove('hidden');
   }
 
-  _rebuildButtons(buttonDefs) {
+  _rebuildButtons(buttonDefs, mode) {
     for (const btn of this._buttons) btn.dispose();
     this._buttons = buttonDefs.map((def) => {
-      const btn = new TouchButton(this.input, def);
+      // Boutons de lane (mode Rythme, voir MODE_LAYOUTS.rhythm) : pas d'actionId, câblés
+      // directement vers RhythmInput.pressLane(lane) pour un horodatage précis (voir
+      // TouchButton.js, callback onDown, et RhythmInput.js) plutôt que via
+      // input.setTouchAction()/isDown() comme les autres modes.
+      const opts = def.lane !== undefined ? { ...def, onDown: () => mode.rhythmInput.pressLane(def.lane) } : def;
+      const btn = new TouchButton(this.input, opts);
       this.buttonsLayer.appendChild(btn.el);
       return btn;
     });
   }
 
-  _wireCameraDrag(kind, mode) {
-    if (kind === 'fps') {
+  _wireCameraDrag(kind, mode, layout) {
+    if (layout?.disableCameraZone) {
+      this._cameraTarget = null; // mode Rythme : pas de caméra pilotable au doigt (voir RhythmMode.js)
+    } else if (kind === 'fps') {
       const fpCamera = mode.player.fpCamera;
       this._cameraTarget = { apply: (dx, dy) => fpCamera.applyTouchLook(dx, dy) };
     } else {

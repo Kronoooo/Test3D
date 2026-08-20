@@ -10,6 +10,7 @@
     "test:input": "node scripts/verify-input.mjs",
     "test:touch": "node scripts/verify-touch-input.mjs",
     "test:tracks": "node scripts/verify-tracks.mjs",
+    "test:rhythm": "node scripts/verify-rhythm.mjs",
     "test:city": "node scripts/verify-city-generator.mjs",
     "test:server": "node scripts/verify-server.mjs",
     "server": "node server/index.js"

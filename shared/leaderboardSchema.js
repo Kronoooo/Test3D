@@ -7,6 +7,8 @@
 // serveur qui doit se conformer aux mêmes règles que le client, pas l'inverse — un score
 // invalide côté serveur doit être rejeté exactement comme il l'aurait été localement.
 
+import { SONGS, rhythmGameId, rhythmGameLabel, allRhythmGameIds } from './rhythmSongs.js';
+
 export const MAX_ENTRIES = 10;
 
 // Karting a désormais 3 circuits distincts (voir CLAUDE.md, section Karting) dont les temps de
@@ -14,7 +16,21 @@ export const MAX_ENTRIES = 10;
 // circuit plutôt qu'un seul id 'karting' générique. Les anciennes entrées 'karting' restent en
 // localStorage (jamais purgées) mais ne sont plus affichées — migration silencieuse, même patron
 // que pour toute évolution de schéma dans ce fichier (voir normalizeEntry/normalizeList).
-export const GAME_IDS = ['adventure', 'karting-track1', 'karting-track2', 'karting-track3', 'superhero', 'fps'];
+//
+// Mode Rythme (voir CLAUDE.md, section "Mode Rythme") : même principe, poussé un cran plus
+// loin — un id par (chanson, difficulté), généré depuis shared/rhythmSongs.js plutôt
+// qu'énuméré à la main ici. Ajouter une chanson dans SONGS l'ajoute donc automatiquement au
+// leaderboard (client ET serveur optionnel, qui importe GAME_IDS tel quel) sans toucher ce
+// fichier.
+export const GAME_IDS = [
+  'adventure',
+  'karting-track1',
+  'karting-track2',
+  'karting-track3',
+  'superhero',
+  'fps',
+  ...allRhythmGameIds(),
+];
 export const GAME_LABELS = {
   adventure: 'AVENTURE',
   'karting-track1': 'KARTING — CIRCUIT 1',
@@ -23,6 +39,11 @@ export const GAME_LABELS = {
   superhero: 'SUPER-HÉROS',
   fps: 'FPS',
 };
+for (const song of SONGS) {
+  for (const difficulty of song.difficulties) {
+    GAME_LABELS[rhythmGameId(song.id, difficulty)] = rhythmGameLabel(song.id, difficulty);
+  }
+}
 
 // Alphanumérique majuscule uniquement, 3-6 caractères — filtrage déjà fait à la saisie
 // (voir LeaderboardUI.js), appliqué une deuxième fois ici comme barrière côté stockage

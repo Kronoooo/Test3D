@@ -1,0 +1,6 @@
+Ce dossier reçoit les fichiers .mp3 de tes propres morceaux pour le mode Rythme.
+
+Voir docs/rhythm.md pour le guide complet ("Ajouter une chanson").
+Aucun fichier audio n'est committé ici par défaut : les 3 morceaux intégrés
+du jeu sont synthétisés au lancement (voir src/modes/rhythm/ProceduralTrack.js),
+pas lus depuis un fichier.
