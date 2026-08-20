@@ -43,6 +43,7 @@ npm run preview   # sert le build de production
 npm run test:city    # vérification headless de la génération de ville (shared/cityGenerator.js)
 npm run test:server  # vérification headless du serveur optionnel (server/app.js)
 npm run test:tracks  # vérification headless des 3 circuits de karting (scripts/verify-tracks.mjs)
+npm run test:touch   # vérification headless du pont tactile (scripts/verify-touch-input.mjs)
 
 npm install --prefix server   # une seule fois, backend optionnel — voir "Backend optionnel"
 npm run server                 # lance le backend optionnel (http://localhost:3001)
@@ -122,12 +123,16 @@ src/main.js                 orchestrateur : machine à états d'app, navigation 
 src/game/                     --- briques partagées par tous les modes ("core") ---
   SceneSetup.js                createRenderer() (renderer+caméra, une fois) + createSceneWithFog() (par mode)
   KeyBindings.js                presets AZERTY/QWERTY, rebinding, persistance localStorage
-  InputManager.js               abstraction par actions (isDown/consume) : clavier (code), souris, Gamepad API
+  InputManager.js               abstraction par actions (isDown/consume) : clavier (code), souris, Gamepad API,
+                                 tactile (setTouchAxis/setTouchAction, voir "Support mobile / tactile")
   ThirdPersonCamera.js          caméra 3e personne générique (position/yaw cible + options), réutilisée par les
-                                 3 modes à caméra 3e personne (pas le FPS, voir FirstPersonCamera.js)
-  FirstPersonCamera.js          caméra 1re personne du mode FPS (pointer lock, yaw/pitch direct, head bob)
+                                 3 modes à caméra 3e personne (pas le FPS, voir FirstPersonCamera.js) — orbite
+                                 aussi au drag tactile (applyTouchOrbit, voir "Support mobile / tactile")
+  FirstPersonCamera.js          caméra 1re personne du mode FPS (pointer lock, yaw/pitch direct, head bob) —
+                                 regard aussi au drag tactile sur mobile (applyTouchLook, pas de pointer lock)
+  DeviceManager.js               isMobileDevice() : détection centralisée mobile/tactile, voir "Support mobile / tactile"
   Collision.js                  AABB "maison" (sol/murs) + cercles 2D (utilisé par l'aventure ET le FPS)
-  Particles.js                  petit système de particules (bursts) réutilisable
+  Particles.js                  petit système de particules (bursts) réutilisable — nombre réduit sur mobile
   Vegetation.js                  props de décor réutilisables (herbe, fleurs, champignons, panneaux, tonneaux, cascade, pneus)
   Leaderboard.js                 LeaderboardStore : top 10 par jeu, persistance localStorage (voir section Leaderboard)
   Player.js, Enemies.js, Level.js, GameState.js   --- spécifiques au gameplay du mode aventure ---
@@ -174,6 +179,11 @@ src/modes/                    --- un dossier par jeu ("games") ---
 src/ui/HUD.js, KartingHUD.js, SuperHeroHUD.js, FPSHUD.js, ControlsMenu.js, AudioMenu.js, InputDebug.js, LeaderboardUI.js   HUD/menus DOM
 src/ui/SpeedOverlay.js          vignette/traits de vitesse en DOM/CSS (karting) — pas de post-processing
                                   Three.js, opacité pilotée par une variable CSS (`--speed-ratio`)
+src/ui/mobile/                  --- contrôles tactiles, voir "Support mobile / tactile" ---
+  VirtualJoystick.js               joystick tactile flottant (Pointer Events), axisLock optionnel (karting)
+  TouchButton.js                    bouton tactile <-> action(s) InputManager, multi-doigt
+  CameraTouchArea.js                zone de drag dédiée (regard/orbite caméra), callbacks purs (pas de Three.js)
+  MobileControls.js                 orchestrateur : layout par mode (MODE_LAYOUTS), bouton pause universel
 src/audio/
   AudioManager.js                 SFX procéduraux, bus de volume musique/effets, persistance localStorage
   MusicEngine.js                  musique "house piano" générée en direct (voir section Musique)
@@ -187,6 +197,8 @@ scripts/verify-server.mjs            idem pour server/app.js (`npm run test:serv
 scripts/verify-tracks.mjs            idem pour les 3 circuits de karting (`npm run test:tracks`) : absence
                                        d'auto-intersection, grille de départ à 8, tour complet pour chaque
                                        profil d'IA — voir "Système de course (karting)" et "Pièges connus"
+scripts/verify-touch-input.mjs       idem pour le pont tactile InputManager + isMobileDevice() (`npm run
+                                       test:touch`) — voir "Support mobile / tactile"
 shared/                     --- ESM pur, partagé entre le client et le serveur optionnel, voir "Backend optionnel" ---
   leaderboardSchema.js         validation du leaderboard (GAME_IDS/normalizeEntry/normalizeList...), extraite
                                 depuis src/game/Leaderboard.js pour que le serveur applique les mêmes règles
@@ -266,6 +278,10 @@ pour un prototype : voir `docs/architecture.md`.
   Ne jamais créer un deuxième jeu d'actions dupliqué pour un nouveau mode : ajouter l'action
   manquante à `ACTIONS` + aux deux presets si besoin, comme fait pour `descend`/`secondaryFire`/
   `weaponSlot1-3`.
+  Le tactile (voir "Support mobile / tactile") réutilise ce **même** jeu d'actions plutôt que
+  d'en inventer un séparé pour mobile : un `TouchButton` de `src/ui/mobile/` appelle
+  `input.setTouchAction(actionId, down)` sur un `actionId` de cette liste, jamais un nouvel
+  identifiant tactile-only.
 - **Panneau de debug des inputs (F1)** : `src/ui/InputDebug.js` affiche l'état ON/OFF de chaque
   action avec la touche actuellement configurée. Utile pour diagnostiquer rapidement un problème
   de mapping clavier (le distinguer d'un bug de logique de mouvement, voir "Pièges connus"). Actif
@@ -627,6 +643,158 @@ moteur audio continu), leaderboard par circuit.
   `main.js` le redemande explicitement (`fpCamera.requestLock()`) au moment de reprendre depuis la
   pause, dans le même geste utilisateur que le clic sur CONTINUER.
 
+## Support mobile / tactile
+
+Les quatre modes sont jouables sur mobile/tablette (iOS/Android) en plus du clavier/souris,
+détecté automatiquement (`isMobileDevice()`, `src/game/DeviceManager.js`) — **jamais une
+réécriture des contrôles existants, une couche additive par-dessus** (exigence du projet).
+Aucun fichier de mode gameplay (`Player.js`, `Kart.js`, `Hero.js`, `FPSPlayer.js`,
+`AdventureMode.js`, `FPSMode.js`) n'a changé pour le déplacement/les actions à bouton —
+seuls `KartingMode.js`/`SuperHeroMode.js` ont une toute petite lecture analogique en plus
+(voir "Braquage/vol analogiques" plus bas), et aucun n'a changé pour savoir qu'un doigt
+existe.
+
+- **Détection (`DeviceManager.isMobileDevice()`)** : ne se fie jamais à un seul signal. Exige
+  la présence de points de contact (`navigator.maxTouchPoints`/`'ontouchstart' in window`)
+  **ET** que le pointeur PRINCIPAL du navigateur soit grossier/sans hover
+  (`matchMedia('(pointer: coarse)')`/`(hover: none)`) **OU** un user-agent mobile connu — la
+  combinaison exacte (pas juste "un écran tactile existe") exclut un PC portable à écran
+  tactile piloté à la souris (pointeur fin, hover disponible) tout en incluant un vrai
+  téléphone/tablette. Cas particulier : iPadOS 13+ se présente en UA comme "Macintosh"
+  (masquant son origine iPad), distingué d'un vrai Mac via `maxTouchPoints > 1` (un Mac n'a
+  pas de points de contact). Calculé une fois au démarrage par `main.js`, posé sur
+  `document.documentElement.dataset.mobile` pour piloter tout le CSS scopé (voir plus bas) —
+  jamais réévalué par frame. Vérifié par simulation headless (`npm run test:touch`, voir
+  "Procédure de test") plutôt qu'à la relecture seule (même raisonnement que
+  `scripts/verify-input.mjs` pour le clavier).
+- **Le tactile est une 4e source dans `InputManager`, pas un pipeline séparé** — c'est le
+  choix qui fait que Karting/Super-héros/FPS/Aventure n'ont (presque) rien eu à changer.
+  `setTouchAxis(x, y)` (joystick, -1..1) et `setTouchAction(actionId, down)` (bouton) sont
+  appelés uniquement par `src/ui/mobile/`, jamais par le gameplay. `_actionDownRaw()` (donc
+  `isDown()`/`consume()`) consulte le tactile en plus du clavier/souris/manette : un bouton
+  tactile déclenche directement l'action liée, et l'axe du joystick est dérivé en 4 actions
+  directionnelles discrètes via un seuil de zone morte (`TOUCH_MOVE_DEADZONE = 0.35`) — c'est
+  ce qui fait fonctionner Karting/Super-héros/FPS (qui lisent `isDown('moveForward')` etc.
+  directement, pas `moveX`/`moveY`) au joystick sans le moindre changement de leur côté.
+  `moveX`/`moveY` (utilisés par `Player.js`) et les nouveaux `touchAxisX`/`touchAxisY` (bruts,
+  sans seuil) donnent la PRIORITÉ au signal analogique tant qu'il est réellement actif
+  (`Math.abs(axis) > 0.02`) plutôt que de l'additionner à la contribution clavier dérivée
+  ci-dessus — un piège trouvé en l'écrivant : additionner les deux comptait le tactile deux
+  fois (une fois via le seuil discret déjà inclus dans `isDown()`, une fois via l'axe brut) et
+  écrasait toute nuance analogique dès que le seuil était franchi (tout plafonnait à ±1). Un
+  changement d'app/onglet pendant qu'un doigt est posé (`window.blur`) et `clearTouch()`
+  (changement d'écran/mode) remettent tout à zéro d'un coup, en plus du relâchement individuel
+  de chaque widget — voir plus bas, "un doigt qui quitte l'écran ne doit pas laisser une
+  action collée" (demande explicite).
+- **Caméra : la seule chose qui n'est PAS déjà unifiée dans `InputManager`.**
+  `ThirdPersonCamera`/`FirstPersonCamera` gèrent l'orbite/le regard via leurs propres
+  listeners `window` (souris), pas via des actions — chacune reçoit donc une petite méthode
+  publique additive :
+  - `ThirdPersonCamera.applyTouchOrbit(dx, dy)` (+ `beginTouchOrbit()`/`endTouchOrbit()`, qui
+    togglent le même `_dragging` interne que le clic droit souris) reprend EXACTEMENT la
+    formule de `_onMouseMove` — pas une formule dupliquée à revalider séparément.
+  - `FirstPersonCamera.applyTouchLook(dx, dy)` reprend la formule de `_onMouseMove` mais
+    **indépendante de `this.locked`** : le pointer lock n'a aucun sens au doigt (pas de
+    curseur à capturer). `_onClick` (qui tenterait `requestPointerLock()`) est gardé par
+    `!isMobileDevice()` ; `main.js` (`resumeFromPause()`) garde de même l'appel à
+    `fpCamera.requestLock()` après la pause — sur mobile le regard passe uniquement par
+    `applyTouchLook`. `touchSensitivity` (option, défaut `sensitivity * 1.6`) est une
+    sensibilité DÉDIÉE au tactile, pas celle de la souris (un swipe parcourt moins de pixels
+    qu'un mouvement souris pour la même rotation voulue).
+- **`src/ui/mobile/` : composants réutilisables, Pointer Events partout** (down/move/up/
+  cancel — jamais de pipeline touch/mouse séparé) :
+  - `VirtualJoystick.js` — "flottant" : le `pointerdown` initial repositionne la base sous le
+    doigt (clampée pour rester dans sa zone) plutôt qu'une position strictement fixe qui
+    punirait un doigt posé légèrement à côté ; le stick reste ensuite clampé à un rayon max
+    (le rayon RENDU de la base, lu via `getBoundingClientRect()`, jamais une constante dupliquée
+    de la taille CSS `clamp()`). `axisLock` (`'both'`/`'x'`/`'y'`) : le karting verrouille
+    l'axe à l'horizontal — voir "Braquage/vol analogiques" plus bas pour pourquoi c'est
+    nécessaire, pas juste cosmétique. `setPointerCapture` + gestion de `pointercancel`
+    garantissent qu'un doigt qui dérive hors de l'élément ou quitte l'écran continue d'être
+    suivi jusqu'au relâchement réel (pas de joystick "collé").
+  - `TouchButton.js` — un `Set` de `pointerId` par bouton (pas juste un booléen) : si deux
+    doigts touchent puis relâchent le même bouton dans un ordre quelconque, l'action ne se
+    relâche qu'une fois tous les doigts partis.
+  - `CameraTouchArea.js` — la zone de drag DÉDIÉE au regard/orbite (moitié droite de l'écran)
+    demandée explicitement plutôt que "tout l'écran tourne la caméra" : ne connaît rien de
+    Three.js, expose seulement `onDragStart`/`onDrag(dx,dy)`/`onDragEnd`, câblés par
+    `MobileControls` vers la bonne caméra selon le mode. Un bouton d'action (TIR...) est un
+    élément DOM peint AU-DESSUS de cette zone (`buttonsLayer` ajouté en dernier dans le DOM,
+    voir `MobileControls`) : le hit-test du navigateur route donc un appui sur un bouton vers
+    le bouton lui-même, jamais vers la zone en dessous — pas besoin que le bouton soit un
+    descendant DOM de la zone pour ça (`stopPropagation()` reste posé en défense en
+    profondeur, mais l'isolation vient d'abord du hit-test/de l'empilement visuel).
+  - `MobileControls.js` — orchestrateur unique construit une fois par `main.js`.
+    `this.enabled = isMobileDevice()` : toutes les méthodes publiques sont des no-op sur PC,
+    `main.js` n'a donc jamais besoin de re-tester la détection à ses sites d'appel. Table
+    `MODE_LAYOUTS` (une entrée par mode) ne liste QUE les boutons correspondant à une action
+    RÉELLEMENT utilisée par ce mode (même table que "Contrôles multi-modes" plus haut) —
+    **aucun bouton RECHARGER** par exemple (`Weapons.js` n'a pas de mécanique de
+    rechargement, l'arme tire tant que `ammo > 0`, rechargée par pickups). `showForMode(kind,
+    mode)` reconstruit les boutons du mode et câble le drag caméra vers `mode.tpCamera`
+    (3 modes 3e personne) ou `mode.player.fpCamera` (FPS). `hide()` (appelée au même endroit
+    que les 4 HUD dans `hideAllScreens()`) cache tout ET relâche tout état actif (joystick,
+    boutons, drag en cours, `input.clearTouch()`) — jamais d'action tactile qui survit à un
+    changement d'écran.
+  - **Bouton pause universel** (`MobileControls.pauseButton`, top-centre, visible dans les 4
+    modes) : sans lui, une partie mobile serait tout simplement impossible à mettre en pause
+    (pas de touche Échap au doigt) — piège trouvé en concevant cette fonctionnalité, pas dans
+    la demande initiale mais nécessaire pour qu'elle soit réellement utilisable. Un simple
+    `click` (pas de logique `pointerId` continue, contrairement à `TouchButton`) appelle
+    `mobileControls.onPauseRequested`, câblé par `main.js` vers **exactement** le même
+    `togglePause()` que la touche Échap — jamais une logique de pause dupliquée.
+- **Braquage/vol analogiques (Karting/Super-héros)** : `Kart.js`/`Hero.js` acceptent déjà un
+  `steerInput`/`throttleInput` analogique (taux de braquage proportionnel, voir "Système de
+  course (karting)") — seul le clavier/la manette les pilotaient jusqu'ici en digital pur
+  (±1). `KartingMode.js`/`SuperHeroMode.js` lisent maintenant `input.touchAxisX`/`touchAxisY`
+  en PRIORITÉ sur le calcul clavier digital dès qu'ils sont réellement actifs (même patron
+  "priorité, pas addition" que `moveX`/`moveY` ci-dessus) — un doigt donne donc un virage/vol
+  réellement progressif, pas une simulation de touches (demande explicite du projet : "je veux
+  que le Karting soit réellement jouable au tactile, pas simplement que les touches clavier
+  soient simulées"). **Karting a une contrainte de plus** : l'accélérateur/frein ne viennent
+  PAS du joystick (poussé haut/bas) mais de deux boutons dédiés (`GAZ`/`FREIN`, actions
+  `moveForward`/`moveBackward`) — le joystick karting est donc verrouillé à l'horizontal
+  (`axisLock: 'x'`, voir `VirtualJoystick.js`) : sans ce verrouillage, un simple tremblement
+  vertical du pouce en steering aurait pu déclencher `moveForward`/`moveBackward` malgré tout
+  (dérivés du seuil de zone morte de l'axe, voir plus haut) alors que ces deux actions sont
+  censées être piloté par les boutons uniquement en karting. Super-héros n'a pas cette
+  contrainte : le joystick pilote librement les deux axes (steer + throttle/vol).
+- **Perf mobile : centralisée dans `SceneSetup.js`/`Particles.js`, aucun fichier de mode
+  touché.** `createRenderer`/`createSceneWithFog` prennent un flag `mobile` qui vaut PAR
+  DÉFAUT `isMobileDevice()` (pas besoin que les 4 modes le passent explicitement à leurs
+  propres appels) : pixel ratio plafonné à 1 (au lieu de 1.5), shadow map 512 (au lieu de
+  1024), brouillard légèrement resserré (`fogFar *= 0.8`). `ParticleSystem` (`Particles.js`)
+  lit `isMobileDevice()` une fois au constructeur et réduit le `count` demandé par `burst()`
+  de moitié — un seul point plutôt que de toucher les dizaines d'appels `particles.burst(...)`
+  dispersés dans les 4 modes. Ne dégrade rien sur desktop (comportement par défaut inchangé).
+- **Responsive / safe-areas / orientation** : tout le CSS mobile est scopé sous
+  `html[data-mobile="true"]` (`src/style.css`) — zéro impact visuel/comportemental sur
+  desktop. Cibles tactiles agrandies (`min-height`, sauf `.mobile-touch-btn`/
+  `.mobile-pause-btn` qui gèrent leur propre taille — un `min-height` générique les aurait
+  déformées en rectangles arrondis au lieu de cercles, piège trouvé en l'écrivant),
+  `touch-action: manipulation` (supprime le délai ~300ms avant `click`/le double-tap-zoom),
+  `overscroll-behavior: none`. `env(safe-area-inset-*)` (encoche/Dynamic Island/barre système)
+  appliqué aux boutons tactiles, aux coins du HUD des 4 modes et aux `.screen`. **Indice
+  paysage** (`#mobile-rotate-hint`) : CSS pur (`@media (orientation: portrait)`), pas de JS de
+  détection de rotation à maintenir — scopé à `html[data-mobile="true"][data-in-game="true"]`,
+  `data-in-game` posé par `main.js` au tout début de chaque `startXxx()` et remis à `"false"`
+  dans `goToMenu()`, donc l'indice n'apparaît jamais sur le menu principal (portrait y reste
+  utilisable) mais reste actif sur les écrans de fin de partie (jusqu'au retour au menu,
+  cohérent avec `currentChampionship` qui suit la même logique de reset). Pas de verrouillage
+  forcé de l'orientation (Screen Orientation API volontairement pas utilisée, comme demandé).
+- **Menu CONTRÔLES (`ControlsMenu.js`)** : rebinder une touche clavier n'a pas de sens au
+  doigt — sur mobile, `.layout-select`/`#controls-rows`/RESTAURER PAR DÉFAUT sont masqués et
+  un panneau `#controls-touch-panel` générique (joystick/zone de regard + liste des boutons
+  d'action réellement disponibles) les remplace. Générique plutôt que 4 schémas différents par
+  mode — les contrôles disponibles varient déjà par mode via `MobileControls.MODE_LAYOUTS`,
+  ce panneau ne fait que rappeler les actions existantes. Le bouton "← RETOUR" reste
+  strictement inchangé (câblé depuis `main.js` comme sur PC).
+- **Audio : aucun changement nécessaire.** `AudioManager._ensureContext()` reprend déjà
+  l'`AudioContext` s'il est suspendu et est déjà invoqué au premier geste utilisateur (chaque
+  `<button>` du menu joue déjà `audio.menuSelect()` au clic, voir `main.js`) — le premier tap
+  sur un bouton de menu mobile satisfait donc déjà la politique autoplay des navigateurs
+  mobiles.
+
 ## Pause
 
 `main.js` gère la pause de façon centrale : Échap met de côté l'instance de mode active
@@ -640,6 +808,13 @@ comme un lancement normal) en plus de CONTINUER / OPTIONS / RETOUR AU MENU. Cas 
 le pointer lock (souris capturée) est relâché automatiquement par le navigateur dès que la pause
 s'affiche ; `resumeFromPause()` le redemande explicitement (`fpCamera.requestLock()`) pour reprendre
 sans clic supplémentaire sur le canvas — voir "Vue et tir (FPS)".
+
+Sur mobile, il n'y a pas de touche Échap : `togglePause()` est appelée à l'identique depuis le
+bouton pause tactile universel (`mobileControls.onPauseRequested`, voir "Support mobile /
+tactile") — même fonction, même comportement, pas de logique de pause dupliquée. `hideAllScreens()`
+(appelée par `togglePause()`) cache aussi les contrôles tactiles et relâche tout état actif ;
+`resumeFromPause()` les réaffiche pour le bon mode (`mobileControls.showForMode(...)`), comme elle
+réaffiche déjà le bon HUD.
 
 ## Recommencer (touche R)
 
@@ -669,6 +844,12 @@ gemmes/ennemis, tours/checkpoints/IA/power-ups, mission/timer, vie/armure/muniti
 (`currentKartingTrackId`/`currentChampionship`, tenues au niveau du module `main.js`), donc
 RESTART relance la course EN COURS sur le MÊME circuit sans jamais réinitialiser le classement
 cumulé du championnat — voir "Système de course (karting)".
+
+Pas de geste tactile dédié (maintien) pour RESTART : le bouton RECOMMENCER du menu pause
+(atteignable via le bouton pause tactile universel, voir "Support mobile / tactile") suffit sur
+mobile — reproduire le maintien 0.6s au doigt aurait ajouté un geste de plus sans bénéfice réel
+(le garde-fou anti-appui-accidentel a surtout du sens pour une touche facile à effleurer par
+inadvertance, pas pour un bouton d'écran qu'il faut déjà atteindre et viser explicitement).
 
 ## Musique (house piano procédurale)
 
@@ -883,6 +1064,29 @@ toute modification :
     un 2e onglet apparaît dans le classement du 1er onglet après réouverture de LEADERBOARD.
     Couper le serveur PENDANT une partie Super-héros déjà lancée ne doit rien casser (aucun fetch
     n'a lieu après le chargement initial).
+12. **Support mobile / tactile** (voir CLAUDE.md, section dédiée) : `npm run test:touch` doit
+    passer. **PC (non-régression)** : recharger la page dans un navigateur desktop normal —
+    aucun contrôle tactile ne doit apparaître, `document.documentElement.dataset.mobile` doit
+    valoir `"false"`, clavier/souris/manette identiques à avant ce changement. **Mobile/tactile**
+    (vrai appareil, ou émulation tactile des DevTools navigateur) : le joystick apparaît sous le
+    pouce gauche où qu'on touche dans sa zone (pas seulement à un endroit fixe), la caméra
+    tourne UNIQUEMENT en glissant dans la zone dédiée à droite (jamais au tap sur un bouton
+    d'action, jamais en touchant le joystick), les boutons d'action correspondent à ce qui est
+    listé dans "Contrôles multi-modes" pour le mode en cours (aucun bouton RECHARGER en FPS),
+    le bouton pause (haut-centre) ouvre le menu PAUSE dans les 4 modes, relâcher un doigt
+    n'importe où (y compris hors de son bouton/joystick d'origine) arrête bien l'action
+    correspondante sans qu'elle reste "collée". **Karting** : le joystick ne pilote QUE le
+    braquage (un mouvement vertical du pouce ne doit PAS accélérer/freiner), GAZ/FREIN sont des
+    boutons séparés, le virage doit être visiblement progressif (pas juste 3 états gauche/
+    centre/droite). **Menus/leaderboard/OPTIONS → CONTRÔLES** : tous les boutons doivent être
+    facilement atteignables au doigt ; CONTRÔLES affiche le panneau "TOUCH CONTROLS" (pas la
+    liste de rebinding clavier) sur mobile. **Orientation** : tourner l'appareil en portrait
+    pendant une partie doit afficher l'indice "TOURNEZ VOTRE APPAREIL" (pas sur le menu
+    principal), repasser en paysage doit le faire disparaître immédiatement, sans jamais forcer
+    la rotation. **Edge cases** : plusieurs doigts simultanés sur des boutons différents,
+    changement d'app/onglet avec un doigt posé (le retour sur l'onglet ne doit laisser aucune
+    action tactile active), mettre en pause puis reprendre ne doit laisser aucun état tactile
+    résiduel de la partie interrompue.
 
 ## Pièges connus
 
@@ -1152,3 +1356,33 @@ toute modification :
   simulation headless (tir déclenché, bolt visible en scène, trajectoire jusqu'à l'impact à
   <0.6m de la vraie cible du hit-test, nettoyage scène après impact ET après retrait
   prématuré de l'ennemi) plutôt qu'à la relecture seule.
+- **Support mobile — additionner l'axe tactile brut à la contribution clavier déjà dérivée du
+  même axe compte le tactile deux fois et écrase toute nuance analogique** : `InputManager`
+  dérive déjà `isDown('moveForward'/'moveLeft'/...)` de l'axe du joystick tactile via un seuil
+  de zone morte (`_touchDirectionDown`, voir "Support mobile / tactile"). Une première version
+  de `moveX`/`moveY` (utilisés par `Player.js`) et de `KartingMode.js`/`SuperHeroMode.js`
+  (braquage/vol analogiques) ADDITIONNAIT en plus la valeur brute de l'axe à cette
+  contribution déjà dérivée — dès que l'axe dépassait le seuil (0.35), la somme
+  (`+1` du digital dérivé, `+jusqu'à 1` de l'analogique brut) plafonnait quasi systématiquement
+  à la borne `[-1, 1]`, donnant un mouvement "tout ou rien" au lieu du braquage progressif
+  recherché, alors même que le code semblait correct à la relecture (chaque terme, pris
+  isolément, était juste). Corrigé en donnant la PRIORITÉ au signal analogique brut dès qu'il
+  est réellement actif (`Math.abs(axis) > 0.02`) plutôt que de l'additionner — voir le
+  commentaire dans `InputManager.moveX`/`moveY` et dans `KartingMode.js`/`SuperHeroMode.js`.
+  Règle pour toute future lecture analogique d'un axe qui alimente AUSSI un `isDown()` discret
+  ailleurs dans le même `InputManager` : vérifier si l'un des deux chemins de lecture inclut
+  déjà l'autre avant de les combiner par simple addition.
+- **Support mobile — un `min-height` générique posé sur tous les `<button>` mobiles déforme
+  les boutons de contrôle en jeu** : la règle globale d'agrandissement des cibles tactiles
+  (`html[data-mobile="true"] button { min-height: 3.2rem; ... }`, voir "Support mobile /
+  tactile") s'applique à N'IMPORTE QUEL `<button>`, y compris `.mobile-touch-btn`/
+  `.mobile-pause-btn` qui gèrent déjà leur propre taille (souvent plus petite, ex. les
+  boutons d'arme du FPS à ~38-50px) via `width`/`height` en `clamp()` — `min-height` agit
+  comme un PLANCHER indépendant de la cascade normale (il l'emporte sur `height` quel que
+  soit la spécificité de la règle qui définit `height`), donc ces boutons ronds se seraient
+  retrouvés étirés en rectangles arrondis. Corrigé en excluant ces deux classes de la règle
+  générique (`button:not(.mobile-touch-btn):not(.mobile-pause-btn)`) plutôt qu'en essayant de
+  gagner en spécificité contre elle. Règle pour tout futur bouton tactile en jeu qui gère sa
+  propre taille : l'exclure explicitement de toute règle globale `min-height`/`min-width` sur
+  `button`, ne pas compter sur `height`/`width` pour "gagner" contre un `min-height` d'une
+  autre règle.

@@ -61,12 +61,24 @@ export class SuperHeroMode {
     if (this.phase !== 'flying') return;
 
     // --- Contrôles (abstraction d'actions commune, jamais de touche en dur) ---
-    const throttle = (this.input.isDown('moveForward') ? 1 : 0) - (this.input.isDown('moveBackward') ? 1 : 0);
+    // Le joystick tactile (voir MobileControls.js, axes libres en super-héros) prend le pas
+    // sur le clavier/la manette quand il est réellement poussé, pour un vol réellement
+    // analogique au doigt plutôt qu'une simulation de touches — même raisonnement que
+    // KartingMode.js, voir CLAUDE.md "Support mobile / tactile".
+    const touchThrottleY = this.input.touchAxisY;
+    const throttle =
+      Math.abs(touchThrottleY) > 0.02
+        ? touchThrottleY
+        : (this.input.isDown('moveForward') ? 1 : 0) - (this.input.isDown('moveBackward') ? 1 : 0);
     // moveLeft - moveRight (pas l'inverse) : même correctif que KartingMode.js/Player.js
     // (voir CLAUDE.md, "Pièges connus") — la convention de cap du projet fait que braquer
     // à droite correspond à une diminution du yaw (Hero.update() fait
     // `this.yaw += steerInput * ...`), donc `moveRight` doit apporter -1.
-    const steer = (this.input.isDown('moveLeft') ? 1 : 0) - (this.input.isDown('moveRight') ? 1 : 0);
+    const touchSteerX = this.input.touchAxisX;
+    const steer =
+      Math.abs(touchSteerX) > 0.02
+        ? -touchSteerX
+        : (this.input.isDown('moveLeft') ? 1 : 0) - (this.input.isDown('moveRight') ? 1 : 0);
     const vertical = (this.input.isDown('jump') ? 1 : 0) - (this.input.isDown('descend') ? 1 : 0);
     const boosting = this.input.isDown('run');
     this.hero.setControls(throttle, steer, vertical, boosting);

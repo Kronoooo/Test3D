@@ -71,6 +71,26 @@ export class ThirdPersonCamera {
     this.domElement.removeEventListener('wheel', this._onWheel);
   }
 
+  // --- Orbite tactile (voir CLAUDE.md, "Support mobile / tactile") : CameraTouchArea
+  // (src/ui/mobile/) appelle ces trois méthodes plutôt que de simuler des événements
+  // souris — un doigt n'émet pas de vrais `mousemove` continus. `beginTouchOrbit`/
+  // `endTouchOrbit` réutilisent le même drapeau `_dragging` que le clic droit souris (déjà
+  // ce qui coupe l'auto-suivi de `update()` pendant une orbite manuelle) ; `applyTouchOrbit`
+  // reprend EXACTEMENT la formule de `_onMouseMove` ci-dessus, pas une formule dupliquée à
+  // valider séparément.
+  beginTouchOrbit() {
+    this._dragging = true;
+  }
+
+  endTouchOrbit() {
+    this._dragging = false;
+  }
+
+  applyTouchOrbit(dx, dy) {
+    this.yaw -= dx * 0.005;
+    this.pitch = clamp(this.pitch - dy * 0.005, -0.3, 1.1);
+  }
+
   update(dt, playerPosition, playerYaw, sceneObjects, { freezeYaw = false } = {}) {
     // Alignement immédiat (sans lerp) au tout premier appel : sans ça, le yaw "Math.PI"
     // codé en dur dans le constructeur peut coïncider par hasard avec `playerYaw + PI`

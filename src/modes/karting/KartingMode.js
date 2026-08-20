@@ -125,8 +125,17 @@ export class KartingMode {
     const throttle = (this.input.isDown('moveForward') ? 1 : 0) - (this.input.isDown('moveBackward') ? 1 : 0);
     // moveLeft - moveRight (pas l'inverse) — voir CLAUDE.md, "Pièges connus" (convention de cap
     // du projet : braquer à droite = diminution du yaw). Même correctif que Player.js/
-    // SuperHeroMode.js.
-    const steerInput = (this.input.isDown('moveLeft') ? 1 : 0) - (this.input.isDown('moveRight') ? 1 : 0);
+    // SuperHeroMode.js. Le joystick tactile (axe X, verrouillé à l'horizontale en karting —
+    // voir MobileControls.js) prend le pas sur le clavier/la manette (purement digitaux)
+    // quand il est réellement poussé : Kart.js accepte déjà un `steerInput` analogique (taux
+    // de braquage proportionnel, voir CLAUDE.md "Système de course (karting)"), donc un
+    // doigt donne un virage progressif — pas juste une touche simulée (demande explicite,
+    // voir CLAUDE.md "Support mobile / tactile").
+    const touchSteerX = this.input.touchAxisX;
+    const steerInput =
+      Math.abs(touchSteerX) > 0.02
+        ? -touchSteerX
+        : (this.input.isDown('moveLeft') ? 1 : 0) - (this.input.isDown('moveRight') ? 1 : 0);
     const drift = this.input.isDown('jump');
     this.playerKart.setControls(throttle, steerInput, drift);
 

@@ -1,11 +1,19 @@
 import * as THREE from 'three';
+import { isMobileDevice } from './DeviceManager.js';
 
 // Crée le renderer + la caméra, partagés entre tous les modes de jeu (une seule paire
 // pour toute la durée de vie de la page — chaque mode gère sa propre THREE.Scene et
 // repositionne cette même caméra via sa propre instance de ThirdPersonCamera).
-export function createRenderer(canvas) {
+//
+// `mobile` (voir CLAUDE.md, "Support mobile / tactile") : mobile a beaucoup moins de
+// puissance qu'un PC — un pixel ratio plafonné plus bas réduit directement le nombre de
+// pixels à ombrer, l'optimisation la plus payante pour le moins de code. Se déduit de
+// `isMobileDevice()` par défaut (un seul choix ici plutôt que de faire porter ce flag par
+// les 4 fichiers de mode qui appellent `createRenderer`/`createSceneWithFog` — aucun d'eux
+// n'a besoin d'être modifié) ; reste overridable explicitement (tests, cas particuliers).
+export function createRenderer(canvas, { mobile = isMobileDevice() } = {}) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: false });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, mobile ? 1 : 1.5));
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.BasicShadowMap; // ombres simples, pas de PCF coûteux
@@ -28,10 +36,23 @@ export function createRenderer(canvas) {
 
 // Construit une scène de base (brouillard + éclairage "PS1") pour un mode donné.
 // `skyColor` pilote à la fois le fond et le brouillard pour une ambiance cohérente.
-export function createSceneWithFog(skyColor, fogNear, fogFar, { ambientIntensity = 0.65, sunIntensity = 0.9 } = {}) {
+// `mobile` (voir CLAUDE.md, "Support mobile / tactile") : shadow map plus petite (résolution
+// d'ombre divisée par 4, un poste de coût GPU direct) et brouillard légèrement resserré
+// (distance de rendu perçue réduite, moins de géométrie lointaine réellement dessinée) —
+// déduit de `isMobileDevice()` par défaut, même raisonnement que `createRenderer` ci-dessus :
+// les 4 modes appellent cette fonction avec leurs propres couleurs/distances sans jamais
+// avoir besoin de connaître ou passer ce flag.
+export function createSceneWithFog(
+  skyColor,
+  fogNear,
+  fogFar,
+  { ambientIntensity = 0.65, sunIntensity = 0.9, mobile = isMobileDevice() } = {}
+) {
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(skyColor);
-  scene.fog = new THREE.Fog(skyColor, fogNear, fogFar);
+  const effectiveFogFar = mobile ? fogFar * 0.8 : fogFar;
+  const effectiveFogNear = mobile ? Math.min(fogNear, effectiveFogFar * 0.9) : fogNear;
+  scene.fog = new THREE.Fog(skyColor, effectiveFogNear, effectiveFogFar);
 
   const ambient = new THREE.AmbientLight(0xffffff, ambientIntensity);
   scene.add(ambient);
@@ -39,7 +60,8 @@ export function createSceneWithFog(skyColor, fogNear, fogFar, { ambientIntensity
   const sun = new THREE.DirectionalLight(0xfff2d0, sunIntensity);
   sun.position.set(12, 22, 8);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(1024, 1024);
+  const shadowMapSize = mobile ? 512 : 1024;
+  sun.shadow.mapSize.set(shadowMapSize, shadowMapSize);
   sun.shadow.camera.left = -40;
   sun.shadow.camera.right = 40;
   sun.shadow.camera.top = 40;

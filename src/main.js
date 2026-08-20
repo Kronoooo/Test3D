@@ -21,6 +21,8 @@ import { LeaderboardStore, GAME_IDS } from './game/Leaderboard.js';
 import { LeaderboardUI } from './ui/LeaderboardUI.js';
 import { fetchCityData } from './net/CityClient.js'; // backend optionnel, voir docs/backend.md
 import { LeaderboardSync } from './net/LeaderboardSync.js';
+import { isMobileDevice } from './game/DeviceManager.js';
+import { MobileControls } from './ui/mobile/MobileControls.js';
 
 // --- Coeur partagé entre tous les modes (voir CLAUDE.md, "Architecture multi-mode") ---
 const canvas = document.getElementById('game-canvas');
@@ -43,6 +45,19 @@ const audioMenu = new AudioMenu(audio);
 const leaderboard = new LeaderboardSync(new LeaderboardStore());
 const leaderboardUI = new LeaderboardUI(leaderboard, audio);
 leaderboard.pullAll(); // fire-and-forget au démarrage : informe isHighScore() dès que possible
+
+// --- Support mobile / tactile (voir CLAUDE.md, "Support mobile / tactile") ---
+// Détecté UNE fois au démarrage (pas de ré-évaluation par frame) : `data-mobile` pilote
+// tout le CSS scopé (style.css), `mobileControls` orchestre joystick/boutons/drag caméra
+// par-dessus le même InputManager que le clavier — voir MobileControls.js. Sur PC,
+// `mobileControls` est un no-op complet (voir son constructeur) : zéro comportement
+// nouveau, conformément à la demande.
+document.documentElement.dataset.mobile = String(isMobileDevice());
+const mobileControls = new MobileControls(input, document.getElementById('mobile-controls-root'));
+// Sans clavier, rien d'autre ne peut ouvrir le menu pause au doigt (pas de touche Échap) —
+// le bouton pause tactile appelle exactement le même togglePause() que le listener Échap
+// plus bas, jamais une logique de pause dupliquée.
+mobileControls.onPauseRequested = () => togglePause();
 
 // Petit feedback sonore générique sur tous les boutons de l'UI (menus, écrans de fin...).
 for (const btn of document.querySelectorAll('button')) {
@@ -145,6 +160,7 @@ function hideAllScreens() {
   speedOverlay.hide();
   heroHud.hide();
   fpsHud.hide();
+  mobileControls.hide(); // relâche aussi tout état tactile actif (voir MobileControls.hide())
 }
 
 function refreshTitleHint() {
@@ -168,6 +184,7 @@ function goToMenu() {
   appState = App.MENU;
   currentChampionship = null; // MENU PRINCIPAL abandonne un championnat en cours, comme
   // n'importe quel autre "retour au menu" abandonne la partie en cours (voir CLAUDE.md).
+  document.documentElement.dataset.inGame = 'false'; // voir #mobile-rotate-hint, style.css
   refreshTitleHint();
 }
 
@@ -231,8 +248,10 @@ function startAdventure() {
   disposeActiveMode();
   hideAllScreens();
   startRunTimer();
+  document.documentElement.dataset.inGame = 'true'; // voir #mobile-rotate-hint, style.css
 
   activeMode = new AdventureMode({ camera, canvas, input, audio, hud });
+  mobileControls.showForMode('adventure', activeMode);
   activeMode.onGameOver = ({ gems, totalGems }) => {
     hideAllScreens();
     const { score } = computeAdventureScore(gems, false, getRunElapsedSeconds());
@@ -270,6 +289,7 @@ function startKarting(trackId = currentKartingTrackId, championship = currentCha
   disposeActiveMode();
   hideAllScreens();
   startRunTimer();
+  document.documentElement.dataset.inGame = 'true'; // voir #mobile-rotate-hint, style.css
 
   currentKartingTrackId = trackId;
   currentChampionship = championship;
@@ -300,6 +320,7 @@ function startKarting(trackId = currentKartingTrackId, championship = currentCha
 
   kartingHud.show();
   speedOverlay.show();
+  mobileControls.showForMode('karting', activeMode);
   appState = App.KARTING;
   clock = new THREE.Clock();
 }
@@ -347,8 +368,10 @@ async function startSuperHero() {
 
   setHeroLoading(false);
   startRunTimer(); // démarré après résolution : la latence réseau n'entre pas dans le chrono du run
+  document.documentElement.dataset.inGame = 'true'; // voir #mobile-rotate-hint, style.css
 
   activeMode = new SuperHeroMode({ camera, canvas, input, audio, cityData });
+  mobileControls.showForMode('superhero', activeMode);
   activeMode.onFailed = () => {
     hideAllScreens();
     screens.heroFailed.classList.remove('hidden');
@@ -375,8 +398,10 @@ function startFPS() {
   disposeActiveMode();
   hideAllScreens();
   startRunTimer();
+  document.documentElement.dataset.inGame = 'true'; // voir #mobile-rotate-hint, style.css
 
   activeMode = new FPSMode({ camera, canvas, input, audio, hud: fpsHud });
+  mobileControls.showForMode('fps', activeMode);
   activeMode.onGameOver = ({ reason, score }) => {
     hideAllScreens();
     document.getElementById('fps-gameover-stats').textContent =
@@ -659,16 +684,25 @@ function resumeFromPause() {
   appState = pausedAppState;
   activeMode = pausedMode;
   pausedMode = null;
-  if (appState === App.KARTING) kartingHud.show();
-  else if (appState === App.SUPERHERO) heroHud.show();
-  else if (appState === App.FPS) {
+  if (appState === App.KARTING) {
+    kartingHud.show();
+    mobileControls.showForMode('karting', activeMode);
+  } else if (appState === App.SUPERHERO) {
+    heroHud.show();
+    mobileControls.showForMode('superhero', activeMode);
+  } else if (appState === App.FPS) {
     fpsHud.show();
+    mobileControls.showForMode('fps', activeMode);
     // Le pointer lock est relâché automatiquement par le navigateur pendant que le menu
     // pause est affiché (voir FirstPersonCamera.js) : on le redemande ici, dans le même
     // geste utilisateur que le clic sur CONTINUER, pour reprendre le jeu sans clic
-    // supplémentaire sur le canvas.
-    activeMode.player.fpCamera.requestLock();
-  } else hud.show();
+    // supplémentaire sur le canvas. N'a aucun sens au doigt (pas de curseur à capturer) :
+    // sur mobile le regard reprend directement via le drag tactile, voir FirstPersonCamera.js.
+    if (!isMobileDevice()) activeMode.player.fpCamera.requestLock();
+  } else {
+    hud.show();
+    mobileControls.showForMode('adventure', activeMode);
+  }
   audio.resumeMusic();
 }
 

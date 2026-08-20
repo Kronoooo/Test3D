@@ -1072,3 +1072,324 @@ button:active {
   );
   mix-blend-mode: screen;
 }
+
+/* ============================================================================
+   Support mobile / tactile — voir CLAUDE.md, "Support mobile / tactile".
+   TOUT ce bloc est scopé sous html[data-mobile="true"] (posé une seule fois par main.js
+   via isMobileDevice(), voir DeviceManager.js) : zéro impact visuel/comportemental sur
+   desktop, même sélecteur pour l'ensemble du bloc plutôt que dispersé.
+   ============================================================================ */
+
+html[data-mobile="true"] {
+  --safe-t: env(safe-area-inset-top, 0px);
+  --safe-b: env(safe-area-inset-bottom, 0px);
+  --safe-l: env(safe-area-inset-left, 0px);
+  --safe-r: env(safe-area-inset-right, 0px);
+}
+
+/* Cibles tactiles agrandies partout (menus/contrôles/leaderboard) — seule la zone cliquable
+   grandit, pas le texte. `touch-action: manipulation` supprime le délai ~300ms avant
+   `click` et le double-tap-zoom sur les boutons (voir CLAUDE.md, "TOUCH EVENTS"). Exclut
+   les boutons de contrôle en jeu (`.mobile-touch-btn`/`.mobile-pause-btn`, voir plus bas) :
+   `min-height` agirait comme un plancher sur leurs tailles `clamp()` volontairement plus
+   petites (ex. les boutons d'arme du FPS), les déformant en rectangles arrondis au lieu de
+   cercles — ils gèrent déjà leur propre taille de cible tactile. */
+html[data-mobile="true"] button:not(.mobile-touch-btn):not(.mobile-pause-btn) {
+  min-height: 3.2rem;
+  touch-action: manipulation;
+}
+
+html[data-mobile="true"] .controls-key-btn {
+  min-height: 3rem;
+  min-width: 7rem;
+}
+
+html[data-mobile="true"] body {
+  overscroll-behavior: none;
+}
+
+/* Les écrans (menus, pause, leaderboard...) respectent l'encoche/Dynamic Island/barre
+   système plutôt que de laisser un bouton dessous — voir CLAUDE.md, "RESPONSIVE DESIGN". */
+html[data-mobile="true"] .screen {
+  padding: calc(1.5rem + var(--safe-t)) calc(1rem + var(--safe-r)) calc(1.5rem + var(--safe-b))
+    calc(1rem + var(--safe-l));
+}
+
+/* HUD des 4 modes : mêmes coins que sur desktop, juste repoussés hors de la zone sûre. */
+html[data-mobile="true"] .hud-top-left,
+html[data-mobile="true"] .kart-hud-top-left,
+html[data-mobile="true"] .hero-hud-top-left {
+  margin-left: var(--safe-l);
+}
+html[data-mobile="true"] .hud-top-right,
+html[data-mobile="true"] .kart-hud-top-right,
+html[data-mobile="true"] .hero-hud-top-right {
+  margin-right: var(--safe-r);
+}
+html[data-mobile="true"] .fps-hud-bottom {
+  margin-bottom: var(--safe-b);
+}
+
+/* --- Contrôles tactiles (VirtualJoystick/TouchButton/CameraTouchArea, voir
+   src/ui/mobile/MobileControls.js) --- */
+#mobile-controls-root {
+  position: fixed;
+  inset: 0;
+  z-index: 8; /* au-dessus du HUD (5) et de l'overlay de vitesse (4), sous les écrans (10) */
+  pointer-events: none;
+}
+#mobile-controls-root.hidden {
+  display: none;
+}
+
+.mobile-joystick-zone,
+.mobile-camera-zone {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  pointer-events: auto;
+  touch-action: none; /* pas de scroll/zoom navigateur pendant un drag de joystick/caméra */
+}
+.mobile-joystick-zone {
+  left: 0;
+  width: 50%;
+}
+.mobile-camera-zone {
+  right: 0;
+  width: 50%;
+}
+
+.mobile-joystick-base {
+  position: absolute;
+  width: clamp(90px, 22vw, 130px);
+  height: clamp(90px, 22vw, 130px);
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: rgba(45, 30, 80, 0.35);
+  border: 3px solid rgba(255, 212, 0, 0.55);
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+.mobile-joystick-base.active {
+  opacity: 1;
+}
+
+.mobile-joystick-stick {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 46%;
+  height: 46%;
+  border-radius: 50%;
+  background: rgba(255, 212, 0, 0.85);
+  border: 2px solid #fff;
+  transform: translate(-50%, -50%);
+}
+
+.mobile-buttons-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.mobile-touch-btn {
+  position: absolute;
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  font-family: 'Courier New', monospace;
+  font-weight: bold;
+  letter-spacing: 0.02em;
+  color: #fff;
+  background: rgba(255, 45, 85, 0.55);
+  border: 3px solid rgba(255, 255, 255, 0.85);
+  box-shadow: 4px 4px 0 rgba(122, 0, 24, 0.55);
+  text-align: center;
+  line-height: 1.05;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+}
+.mobile-touch-btn.pressed {
+  background: rgba(255, 45, 85, 0.85);
+  transform: scale(0.92);
+}
+
+.mobile-btn-primary {
+  width: clamp(70px, 16vw, 96px);
+  height: clamp(70px, 16vw, 96px);
+  font-size: clamp(0.7rem, 2.2vw, 0.95rem);
+  right: calc(1.2rem + var(--safe-r));
+  bottom: calc(1.4rem + var(--safe-b));
+}
+.mobile-btn-secondary {
+  width: clamp(56px, 13vw, 76px);
+  height: clamp(56px, 13vw, 76px);
+  font-size: clamp(0.6rem, 1.8vw, 0.8rem);
+  right: calc(6.8rem + var(--safe-r));
+  bottom: calc(1.8rem + var(--safe-b));
+  background: rgba(45, 125, 255, 0.55);
+  box-shadow: 4px 4px 0 rgba(16, 48, 110, 0.55);
+}
+.mobile-btn-secondary.pressed {
+  background: rgba(45, 125, 255, 0.85);
+}
+.mobile-btn-tertiary {
+  width: clamp(52px, 12vw, 70px);
+  height: clamp(52px, 12vw, 70px);
+  font-size: clamp(0.55rem, 1.6vw, 0.75rem);
+  right: calc(2rem + var(--safe-r));
+  bottom: calc(6.8rem + var(--safe-b));
+  background: rgba(77, 210, 255, 0.5);
+  box-shadow: 4px 4px 0 rgba(10, 70, 90, 0.5);
+}
+.mobile-btn-tertiary.pressed {
+  background: rgba(77, 210, 255, 0.8);
+}
+.mobile-btn-quaternary {
+  width: clamp(48px, 11vw, 64px);
+  height: clamp(48px, 11vw, 64px);
+  font-size: clamp(0.55rem, 1.5vw, 0.7rem);
+  right: calc(7.6rem + var(--safe-r));
+  bottom: calc(6.6rem + var(--safe-b));
+  background: rgba(255, 212, 0, 0.55);
+  color: #201d38;
+  box-shadow: 4px 4px 0 rgba(122, 92, 0, 0.55);
+}
+.mobile-btn-quaternary.pressed {
+  background: rgba(255, 212, 0, 0.85);
+}
+
+.mobile-btn-weapon1,
+.mobile-btn-weapon2,
+.mobile-btn-weapon3 {
+  width: clamp(38px, 9vw, 50px);
+  height: clamp(38px, 9vw, 50px);
+  font-size: 0.85rem;
+  top: calc(1rem + var(--safe-t));
+  background: rgba(32, 29, 56, 0.6);
+  box-shadow: 3px 3px 0 rgba(0, 0, 0, 0.4);
+}
+.mobile-btn-weapon1 {
+  right: calc(1rem + var(--safe-r));
+}
+.mobile-btn-weapon2 {
+  right: calc(4rem + var(--safe-r));
+}
+.mobile-btn-weapon3 {
+  right: calc(7rem + var(--safe-r));
+}
+
+/* Bouton pause universel (voir MobileControls.js) : top-centre, à l'écart du HUD (coins) et
+   de la rangée d'armes du FPS (coin haut-droit) — seul bouton tactile qui ne suit pas le
+   patron rond des .mobile-btn-* (pas une action de gameplay continue, un simple tap). */
+.mobile-pause-btn {
+  position: absolute;
+  pointer-events: auto;
+  top: calc(0.8rem + var(--safe-t));
+  left: 50%;
+  transform: translateX(-50%);
+  width: 2.6rem;
+  height: 2.6rem;
+  min-height: 0;
+  padding: 0;
+  border-radius: 0.4rem;
+  font-size: 1rem;
+  letter-spacing: 0;
+  background: rgba(32, 29, 56, 0.55);
+  border: 2px solid rgba(255, 255, 255, 0.7);
+  box-shadow: none;
+  color: #fff;
+  touch-action: manipulation;
+}
+.mobile-pause-btn:active {
+  transform: translateX(-50%) scale(0.9);
+}
+
+/* --- Indice "tournez votre appareil" --- */
+/* CSS pur (voir CLAUDE.md) : `data-in-game` est posé par main.js au tout début de chaque
+   startXxx() et remis à "false" dans goToMenu(), donc cet indice n'apparaît jamais sur le
+   menu principal (portrait y reste utilisable) ni ne dépend d'un listener resize/orientation
+   JS à maintenir. Pas de verrouillage forcé de l'orientation (Screen Orientation API
+   volontairement pas utilisée). */
+#mobile-rotate-hint {
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1rem;
+  background: #05020a;
+  color: #ffd400;
+  text-align: center;
+  padding: 2rem;
+  font-size: 1.1rem;
+}
+#mobile-rotate-hint .rotate-icon {
+  font-size: 3rem;
+  animation: rotate-hint-spin 1.6s ease-in-out infinite;
+}
+@keyframes rotate-hint-spin {
+  0%, 100% { transform: rotate(0deg); }
+  50% { transform: rotate(-90deg); }
+}
+@media (orientation: portrait) {
+  html[data-mobile="true"][data-in-game="true"] #mobile-rotate-hint {
+    display: flex;
+  }
+}
+
+/* --- Panneau "TOUCH CONTROLS" du menu CONTRÔLES (remplace la liste de rebinding clavier
+   sur mobile, voir ControlsMenu.js) --- */
+#controls-touch-panel {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1.2rem;
+  max-width: 32rem;
+}
+.touch-scheme {
+  display: flex;
+  justify-content: space-between;
+  gap: 2rem;
+  width: 100%;
+}
+.touch-scheme-side {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.5rem;
+}
+.touch-scheme-icon {
+  width: 4rem;
+  height: 4rem;
+  border-radius: 50%;
+  border: 3px solid #ffd400;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.6rem;
+}
+.touch-scheme-label {
+  font-size: 0.85rem;
+  color: #e5e0ff;
+  text-align: center;
+}
+#controls-touch-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.5rem;
+}
+#controls-touch-actions span {
+  background: rgba(255, 255, 255, 0.06);
+  border: 2px solid #3a3560;
+  padding: 0.3rem 0.8rem;
+  font-size: 0.8rem;
+  color: #e5e0ff;
+}

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { isMobileDevice } from './DeviceManager.js';
 
 // Caméra première personne générique (mode FPS) : orientation pilotée par la souris via
 // Pointer Lock API (mouvement relatif `movementX`/`movementY`, pas de curseur visible),
@@ -10,6 +11,11 @@ import * as THREE from 'three';
 // Comme `ThirdPersonCamera`, cette classe attache ses propres listeners `window`/
 // `domElement` et doit être explicitement disposée (`dispose()`) à la fin d'un mode, sinon
 // ils s'accumulent à chaque relance — voir CLAUDE.md, "Points importants Three.js".
+//
+// Support mobile/tactile (voir CLAUDE.md) : le pointer lock n'a aucun sens au doigt (pas de
+// curseur à capturer) — `_onClick` ne tente donc la capture QUE sur desktop ; sur mobile le
+// regard passe exclusivement par `applyTouchLook()`, appelée par CameraTouchArea
+// (src/ui/mobile/) depuis une zone de drag dédiée, jamais par le pointer lock.
 export class FirstPersonCamera {
   constructor(camera, domElement, options = {}) {
     this.camera = camera;
@@ -17,6 +23,10 @@ export class FirstPersonCamera {
     this.domElement = domElement;
 
     this.sensitivity = options.sensitivity ?? 0.0022;
+    // Un swipe tactile parcourt typiquement moins de pixels qu'un mouvement souris pour la
+    // même rotation voulue : sensibilité dédiée, amplifiée par rapport à `sensitivity`,
+    // tunable ici sans toucher au reste de la classe ni à la sensibilité souris.
+    this.touchSensitivity = options.touchSensitivity ?? this.sensitivity * 1.6;
     this.pitchMin = options.pitchMin ?? -Math.PI / 2 + 0.05;
     this.pitchMax = options.pitchMax ?? Math.PI / 2 - 0.05;
     this.bobAmplitude = options.bobAmplitude ?? 0.045;
@@ -33,6 +43,7 @@ export class FirstPersonCamera {
     // Handlers en propriétés (pas inline) pour pouvoir les retirer dans dispose() — même
     // raison que ThirdPersonCamera.
     this._onClick = () => {
+      if (isMobileDevice()) return; // le regard tactile passe par applyTouchLook(), pas le pointer lock
       if (!this.locked) this.domElement.requestPointerLock?.();
     };
     this._onPointerLockChange = () => {
@@ -73,6 +84,16 @@ export class FirstPersonCamera {
     window.removeEventListener('mousemove', this._onMouseMove);
     this.domElement.removeEventListener('contextmenu', this._onContextMenu);
     this.exitLock();
+  }
+
+  // Regard tactile (voir CLAUDE.md, "Vue et tir (FPS)" / "Support mobile / tactile") :
+  // appelée par CameraTouchArea à chaque `pointermove` dans sa zone de drag dédiée, avec le
+  // delta en pixels CSS depuis la dernière position — même formule que `_onMouseMove`
+  // ci-dessus (juste `touchSensitivity` au lieu de `sensitivity`), mais indépendante de
+  // `this.locked` : il n'y a rien à verrouiller au doigt.
+  applyTouchLook(dx, dy) {
+    this.yaw -= dx * this.touchSensitivity;
+    this.pitch = THREE.MathUtils.clamp(this.pitch - dy * this.touchSensitivity, this.pitchMin, this.pitchMax);
   }
 
   // `headPosition` : position des yeux du joueur (déjà à la bonne hauteur). `moving` module

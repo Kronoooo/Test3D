@@ -2,7 +2,7 @@
 <html lang="fr">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover" />
   <title>Arcade Adventure</title>
   <link rel="stylesheet" href="/src/style.css" />
 </head>
@@ -102,6 +102,26 @@
       <div id="controls-rows" class="controls-rows"></div>
 
       <p id="controls-conflict-msg" class="controls-conflict hidden"></p>
+
+      <!-- Affiché à la place de la liste de rebinding sur mobile/tactile (voir
+           ControlsMenu.js, isMobileDevice()) : rebinder une touche clavier n'a pas de sens
+           au doigt. Schéma générique (pas 4 schémas différents par mode, voir CLAUDE.md,
+           "Support mobile / tactile") — les contrôles disponibles varient déjà par mode via
+           MobileControls.js, cette liste ne fait que rappeler les actions existantes. -->
+      <div id="controls-touch-panel" class="hidden">
+        <div class="touch-scheme">
+          <div class="touch-scheme-side">
+            <div class="touch-scheme-icon">🕹</div>
+            <span class="touch-scheme-label">JOYSTICK GAUCHE<br />Déplacement</span>
+          </div>
+          <div class="touch-scheme-side">
+            <div class="touch-scheme-icon">👆</div>
+            <span class="touch-scheme-label">GLISSER À DROITE<br />Caméra / Regard</span>
+          </div>
+        </div>
+        <p class="controls-hint">Boutons d'action (variables selon le jeu) :</p>
+        <div id="controls-touch-actions"></div>
+      </div>
 
       <div class="options-menu">
         <button id="btn-controls-reset" class="btn-secondary">RESTAURER PAR DÉFAUT</button>
@@ -387,6 +407,20 @@
         <div class="highscore-input" id="highscore-input">___</div>
         <p class="rebind-hint highscore-small">A-Z 0-9 · ENTRÉE POUR VALIDER · RETOUR ARRIÈRE POUR EFFACER · ÉCHAP POUR ANNULER</p>
       </div>
+    </div>
+
+    <!-- Contrôles tactiles (voir src/ui/mobile/MobileControls.js, CLAUDE.md "Support mobile
+         / tactile") : conteneur vide, peuplé par JS uniquement si isMobileDevice() — reste
+         vide et invisible sur PC, aucun impact sur les contrôles clavier/souris existants. -->
+    <div id="mobile-controls-root" class="hidden"></div>
+
+    <!-- Indice paysage (voir CLAUDE.md) : CSS pur, visible uniquement mobile + portrait +
+         partie en cours (data-mobile/data-in-game posés par main.js). Pas de verrouillage
+         forcé de l'orientation. -->
+    <div id="mobile-rotate-hint">
+      <span class="rotate-icon">↻</span>
+      <span>TOURNEZ VOTRE APPAREIL</span>
+      <span class="subtitle">Jouez en mode paysage pour une meilleure expérience.</span>
     </div>
   </div>
 

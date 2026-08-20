@@ -6,6 +6,14 @@
 // Important : on écoute KeyboardEvent.code (position physique de la touche), jamais
 // KeyboardEvent.key, pour que les contrôles restent cohérents quel que soit le layout
 // clavier (AZERTY, QWERTY, ...).
+//
+// Support mobile/tactile (voir CLAUDE.md, "Support mobile / tactile") : `src/ui/mobile/`
+// (VirtualJoystick/TouchButton) alimente ce même InputManager via `setTouchAxis()`/
+// `setTouchAction()` plutôt que d'inventer un pipeline séparé — c'est ce qui permet à tous
+// les modes de rester inchangés (ils continuent à lire isDown()/consume()/moveX/moveY sans
+// savoir si la source est un clavier, une manette ou un doigt).
+const TOUCH_MOVE_DEADZONE = 0.35;
+
 export class InputManager {
   constructor(domElement, bindingsStore) {
     this.domElement = domElement;
@@ -16,6 +24,9 @@ export class InputManager {
     this._mouseDown2 = false; // clic droit (bouton 2) — FPS (tir secondaire), voir `mouse2`
     this._prevDown = new Set(); // actions pressées à la frame précédente (pour consume())
     this._rebindListener = null; // si défini, intercepte la prochaine touche pour le rebinding
+
+    this._touchAxis = { x: 0, y: 0 }; // joystick virtuel (voir VirtualJoystick.js)
+    this._touchActionsDown = new Set(); // boutons tactiles (voir TouchButton.js)
 
     window.addEventListener('keydown', (e) => this._onKeyDown(e));
     window.addEventListener('keyup', (e) => this._codesDown.delete(e.code));
@@ -31,7 +42,35 @@ export class InputManager {
       this._codesDown.clear();
       this._mouseDown = false;
       this._mouseDown2 = false;
+      // Filet de sécurité en plus du relâchement individuel de chaque widget tactile
+      // (chaque VirtualJoystick/TouchButton se réinitialise déjà sur pointerup/cancel) :
+      // un changement d'app/onglet pendant qu'un doigt est posé ne doit jamais laisser une
+      // action tactile "collée" — voir CLAUDE.md.
+      this.clearTouch();
     });
+  }
+
+  // --- Pont tactile (voir src/ui/mobile/) — jamais appelé directement par le gameplay,
+  // seulement par les composants tactiles eux-mêmes. ---
+
+  // `x`/`y` normalisés (-1..1), typiquement issus d'un joystick virtuel.
+  setTouchAxis(x, y) {
+    this._touchAxis.x = Math.max(-1, Math.min(1, x));
+    this._touchAxis.y = Math.max(-1, Math.min(1, y));
+  }
+
+  // `down=true/false` : un TouchButton simule ainsi la même chose qu'une touche
+  // maintenue/relâchée pour l'action logique correspondante.
+  setTouchAction(actionId, down) {
+    if (down) this._touchActionsDown.add(actionId);
+    else this._touchActionsDown.delete(actionId);
+  }
+
+  // Relâche tout état tactile d'un coup (changement d'écran, pause, doigt perdu...).
+  clearTouch() {
+    this._touchAxis.x = 0;
+    this._touchAxis.y = 0;
+    this._touchActionsDown.clear();
   }
 
   _onKeyDown(e) {
@@ -60,8 +99,10 @@ export class InputManager {
     this._rebindListener = null;
   }
 
-  // --- Etat brut d'une action (touche(s) + souris + manette) ---
+  // --- Etat brut d'une action (touche(s) + souris + manette + tactile) ---
   _actionDownRaw(actionId) {
+    if (this._touchActionsDown.has(actionId)) return true;
+    if (this._touchDirectionDown(actionId)) return true;
     const b = this.bindings.bindings[actionId];
     if (!b) return false;
     if (b.code && this._codesDown.has(b.code)) return true;
@@ -69,6 +110,28 @@ export class InputManager {
     if (b.mouse && this._mouseDown) return true;
     if (b.mouse2 && this._mouseDown2) return true;
     return this._gamepadActionDown(actionId);
+  }
+
+  // Le joystick virtuel pilote un axe analogique (`_touchAxis`), mais Karting/Super-héros/
+  // FPS lisent les 4 actions directionnelles en isDown() discret (pas moveX/moveY, voir
+  // KartingMode.js/SuperHeroMode.js/FPSPlayer.js) : un seuil de zone morte les dérive donc
+  // ici de l'axe, pour que ces 3 modes fonctionnent au joystick sans le moindre changement
+  // de leur côté. `moveX`/`moveY` (utilisés par Player.js) donnent eux la priorité à
+  // `_touchAxis` brut dès qu'il est actif (voir plus bas), pour un mouvement analogique
+  // fluide en diagonale plutôt que le digital dérivé ici.
+  _touchDirectionDown(actionId) {
+    switch (actionId) {
+      case 'moveForward':
+        return this._touchAxis.y > TOUCH_MOVE_DEADZONE;
+      case 'moveBackward':
+        return this._touchAxis.y < -TOUCH_MOVE_DEADZONE;
+      case 'moveRight':
+        return this._touchAxis.x > TOUCH_MOVE_DEADZONE;
+      case 'moveLeft':
+        return this._touchAxis.x < -TOUCH_MOVE_DEADZONE;
+      default:
+        return false;
+    }
   }
 
   isDown(actionId) {
@@ -93,6 +156,13 @@ export class InputManager {
   endFrame() {}
 
   get moveX() {
+    // Le joystick tactile actif remplace (plutôt que s'ajouter à) la contribution
+    // clavier/manette : `isDown('moveRight'/'moveLeft')` inclut déjà `_touchAxis` via le
+    // seuil de zone morte de `_touchDirectionDown` (voir plus haut), donc additionner encore
+    // la valeur analogique brute compterait le tactile deux fois et écraserait la nuance
+    // analogique dès que le seuil est franchi (tout looperait à ±1). Priorité au signal
+    // analogique brut tant qu'il est réellement actif.
+    if (Math.abs(this._touchAxis.x) > 0.02) return this._touchAxis.x;
     let x = 0;
     if (this.isDown('moveRight')) x += 1;
     if (this.isDown('moveLeft')) x -= 1;
@@ -102,12 +172,26 @@ export class InputManager {
   }
 
   get moveY() {
+    if (Math.abs(this._touchAxis.y) > 0.02) return this._touchAxis.y;
     let y = 0;
     if (this.isDown('moveForward')) y += 1;
     if (this.isDown('moveBackward')) y -= 1;
     const gp = this._gamepad();
     if (gp) y -= this._deadzone(gp.axes[1]);
     return Math.max(-1, Math.min(1, y));
+  }
+
+  // Axe brut du joystick tactile (-1..1, sans zone morte), pour les modes dont la physique
+  // profite d'un signal réellement analogique plutôt que du isDown() discret dérivé plus
+  // haut (voir _touchDirectionDown) — aujourd'hui KartingMode.js (braquage proportionnel,
+  // voir Kart.js `steerInput * turnRate`) et SuperHeroMode.js (vol). `y` suit la même
+  // convention que moveY (haut du joystick = +1 = "avancer").
+  get touchAxisX() {
+    return this._touchAxis.x;
+  }
+
+  get touchAxisY() {
+    return this._touchAxis.y;
   }
 
   _deadzone(v, dz = 0.2) {

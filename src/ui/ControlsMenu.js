@@ -1,8 +1,29 @@
 import { ACTIONS } from '../game/KeyBindings.js';
+import { isMobileDevice } from '../game/DeviceManager.js';
+
+// Actions réellement affichées dans le panneau tactile générique (voir _buildTouchPanel) —
+// exclut les actions purement PC sans équivalent tactile pertinent à lister ici
+// (`restart` a son propre mécanisme d'appui long documenté ailleurs, pas un bouton tactile
+// dédié). Libellés courts, cohérents avec ceux posés par MobileControls.js.
+const TOUCH_ACTION_LABELS = {
+  attack: 'ATTAQUE / TIR',
+  secondaryFire: 'VISER',
+  jump: 'SAUT / DRIFT / MONTER',
+  descend: 'DESCENDRE',
+  run: 'COURIR / BOOST',
+  usePower: 'OBJET',
+  weaponSlot1: 'ARME 1',
+  weaponSlot2: 'ARME 2',
+  weaponSlot3: 'ARME 3',
+};
 
 // Menu OPTIONS -> CONTRÔLES : affichage des touches actuelles, choix de layout,
 // rebinding individuel, restauration des valeurs par défaut. Purement DOM, aucune
 // dépendance Three.js — ne connaît que KeyBindingsStore et InputManager.captureNextKey.
+//
+// Support mobile/tactile (voir CLAUDE.md) : rebinder une touche clavier n'a aucun sens au
+// doigt — sur mobile, ce menu affiche un panneau "TOUCH CONTROLS" générique à la place de
+// la liste de rebinding/du choix de layout (comportement PC strictement inchangé).
 export class ControlsMenu {
   constructor(bindingsStore, inputManager) {
     this.bindings = bindingsStore;
@@ -11,15 +32,38 @@ export class ControlsMenu {
     this.rowsContainer = document.getElementById('controls-rows');
     this.rebindOverlay = document.getElementById('rebind-overlay');
     this.conflictMsg = document.getElementById('controls-conflict-msg');
+    this.touchPanel = document.getElementById('controls-touch-panel');
+    this.layoutSelect = document.querySelector('.layout-select');
+    this.resetBtn = document.getElementById('btn-controls-reset');
 
     document.getElementById('btn-layout-qwerty').addEventListener('click', () => this._setLayout('qwerty'));
     document.getElementById('btn-layout-azerty').addEventListener('click', () => this._setLayout('azerty'));
     document.getElementById('btn-controls-reset').addEventListener('click', () => this._reset());
     // Note: le bouton "RETOUR" est câblé depuis main.js (il doit aussi ré-afficher
-    // l'écran Options, que ControlsMenu ne connaît pas).
+    // l'écran Options, que ControlsMenu ne connaît pas) — inchangé, PC comme mobile.
 
     this._rows = new Map();
     this._buildRows();
+    if (isMobileDevice()) this._buildTouchPanel();
+  }
+
+  _buildTouchPanel() {
+    // Rebinding clavier/layout QWERTY-AZERTY : sans objet au doigt, masqués plutôt que
+    // laissés vides/non-fonctionnels.
+    this.layoutSelect.classList.add('hidden');
+    this.rowsContainer.classList.add('hidden');
+    this.resetBtn.classList.add('hidden');
+    this.touchPanel.classList.remove('hidden');
+
+    const actionsEl = document.getElementById('controls-touch-actions');
+    actionsEl.innerHTML = '';
+    for (const action of ACTIONS) {
+      const label = TOUCH_ACTION_LABELS[action.id];
+      if (!label) continue; // moveForward/Left/Backward/Right (joystick) et restart (hors-jeu) exclus
+      const span = document.createElement('span');
+      span.textContent = label;
+      actionsEl.appendChild(span);
+    }
   }
 
   _buildRows() {

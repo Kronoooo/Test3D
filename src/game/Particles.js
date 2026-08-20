@@ -1,10 +1,16 @@
 import * as THREE from 'three';
+import { isMobileDevice } from './DeviceManager.js';
 
 // Système de particules minimal, réutilisable par les deux modes : un pool de petits
 // cubes qui jaillissent puis retombent/disparaissent. Pas de librairie tierce, pas de
 // GPU particles — reste dans l'esprit "quelques dizaines de points maximum" du projet.
 const GRAVITY = -14;
 const MAX_PARTICLES = 120;
+// Support mobile/tactile (voir CLAUDE.md) : `burst()` est appelé depuis des dizaines
+// d'endroits dans les 4 modes avec un `count` en dur à chaque site d'appel — plutôt que de
+// modifier chacun de ces appels, un seul facteur d'échelle ici réduit le nombre réel de
+// particules générées sur mobile, sans toucher un seul fichier de mode.
+const MOBILE_PARTICLE_SCALE = 0.5;
 
 export class ParticleSystem {
   constructor(scene) {
@@ -16,6 +22,7 @@ export class ParticleSystem {
     // avec un petit nombre de couleurs récurrentes — réutiliser évite de recompiler un
     // matériau à chaque déclenchement (voir CLAUDE.md, règle perf "réutiliser les matériaux").
     this._materials = new Map();
+    this._countScale = isMobileDevice() ? MOBILE_PARTICLE_SCALE : 1;
   }
 
   _materialFor(color) {
@@ -29,6 +36,7 @@ export class ParticleSystem {
 
   burst(position, color, count = 10, options = {}) {
     if (this.pool.length > MAX_PARTICLES) return;
+    count = Math.max(1, Math.round(count * this._countScale));
     const speed = options.speed ?? 4;
     const mat = this._materialFor(color);
     for (let i = 0; i < count; i++) {
