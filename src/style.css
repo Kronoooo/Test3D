@@ -745,6 +745,7 @@ button:active {
    visible au premier plan à la place) — c'était la cause réelle du "leaderboard invisible/jeu
    figé" rapporté, reproduit et confirmé visuellement (Playwright headless), voir CLAUDE.md. */
 #screen-leaderboard-select,
+#screen-leaderboard-karting-select,
 #screen-leaderboard-list {
   overflow: hidden;
 }
@@ -752,6 +753,7 @@ button:active {
 /* Effet CRT léger (scanlines + micro-scintillement) sur les écrans leaderboard uniquement —
    volontairement discret pour ne pas nuire à la lisibilité des scores, voir CLAUDE.md. */
 #screen-leaderboard-select::before,
+#screen-leaderboard-karting-select::before,
 #screen-leaderboard-list::before {
   content: '';
   position: absolute;
@@ -963,4 +965,110 @@ button:active {
   padding: 0.3rem 1rem;
   border: 2px solid #ffd400;
   animation: fadeOut 1.6s forwards;
+}
+
+/* --- Sélection de circuit (course rapide) --- */
+.track-select-buttons {
+  min-width: 26rem;
+}
+
+.track-select-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.9rem 1.5rem;
+}
+
+.track-select-name {
+  font-size: 1.3rem;
+}
+
+.track-select-subtitle {
+  font-size: 0.7rem;
+  letter-spacing: 0.05rem;
+  color: #ffe9a8;
+  text-transform: none;
+}
+
+/* --- Badge championnat + nom du circuit (HUD karting) --- */
+#kart-race-badge {
+  position: absolute;
+  top: 1rem;
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgba(0, 0, 0, 0.55);
+  border: 2px solid #4dd2ff;
+  color: #4dd2ff;
+  padding: 0.25rem 0.9rem;
+  font-size: 0.9rem;
+  letter-spacing: 0.1rem;
+}
+
+#kart-speed {
+  position: absolute;
+  bottom: 1.4rem;
+  left: 1.2rem;
+  font-size: 2rem;
+  font-weight: bold;
+  color: #ffd400;
+  text-shadow: 2px 2px 0 #7a5c00;
+  font-variant-numeric: tabular-nums;
+}
+
+.kart-track-name {
+  position: absolute;
+  bottom: 1.4rem;
+  right: 1rem;
+  font-size: 0.75rem;
+  color: #8878b8;
+  letter-spacing: 0.05rem;
+}
+
+/* --- Ecran "RACE COMPLETE" / championnat --- */
+.championship-standings {
+  min-width: 26rem;
+}
+
+.championship-outcome {
+  font-size: 1.6rem;
+  color: #ffd400;
+  text-shadow: 2px 2px 0 #7a5c00;
+}
+
+/* --- Overlay de sensation de vitesse (karting) --- */
+/* Piloté par la variable CSS --speed-ratio (voir SpeedOverlay.js) — jamais de `position`
+   redéclaré sur un sélecteur ID plus spécifique que nécessaire (voir CLAUDE.md, "Pièges
+   connus" : la spécificité d'ID écrase silencieusement `.screen`/tout contexte de
+   positionnement voisin). `#speed-overlay` n'est PAS un `.screen` : c'est un calque
+   d'ambiance par-dessus le jeu, jamais par-dessus les écrans (voir kartingHud.hide()/show()
+   dans main.js, appelé en même temps que ce calque). */
+#speed-overlay {
+  --speed-ratio: 0;
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+}
+
+.speed-vignette {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    ellipse at center,
+    transparent 45%,
+    rgba(0, 0, 0, calc(var(--speed-ratio) * 0.55)) 100%
+  );
+}
+
+.speed-lines {
+  position: absolute;
+  inset: -10%;
+  opacity: calc(var(--speed-ratio) * 0.5);
+  background: repeating-conic-gradient(
+    from 0deg,
+    rgba(255, 255, 255, 0.08) 0deg 1.2deg,
+    transparent 1.2deg 6deg
+  );
+  mix-blend-mode: screen;
 }

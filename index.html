@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Krono Adventure</title>
+  <title>Arcade Adventure</title>
   <link rel="stylesheet" href="/src/style.css" />
 </head>
 <body>
@@ -12,7 +12,7 @@
 
     <!-- Menu principal -->
     <div id="screen-menu" class="screen">
-      <h1 class="title-glow">KRONO ADVENTURE</h1>
+      <h1 class="title-glow">ARCADE ADVENTURE</h1>
       <p class="subtitle">Quatre jeux rétro low-poly en un : plateforme, karting, super-héros &amp; FPS</p>
       <div class="menu-buttons">
         <button id="btn-mode-adventure">AVENTURE</button>
@@ -25,6 +25,38 @@
       <p class="controls-hint" id="controls-hint-text">
         Déplacement — Saut — Courir — Attaque : configurables dans OPTIONS → CONTRÔLES
       </p>
+    </div>
+
+    <!-- Sous-menu KARTING : COURSE RAPIDE (choix du circuit) ou CHAMPIONNAT (3 courses) -->
+    <div id="screen-karting-menu" class="screen hidden">
+      <h1 class="title-glow arcade-title">KARTING</h1>
+      <p class="subtitle">3 circuits — course rapide ou championnat en 3 manches</p>
+      <div class="menu-buttons">
+        <button id="btn-karting-quickrace">COURSE RAPIDE</button>
+        <button id="btn-karting-championship">CHAMPIONNAT</button>
+        <button id="btn-karting-menu-back" class="btn-secondary">← RETOUR</button>
+      </div>
+    </div>
+
+    <!-- Sélection du circuit (course rapide uniquement — le championnat enchaîne les 3) -->
+    <div id="screen-karting-track-select" class="screen hidden">
+      <h1 class="title-glow arcade-title">COURSE RAPIDE</h1>
+      <p class="subtitle">Choisis un circuit</p>
+      <div class="menu-buttons track-select-buttons">
+        <button id="btn-track-track1" class="track-select-btn">
+          <span class="track-select-name">CIRCUIT URBAIN</span>
+          <span class="track-select-subtitle">Circuit de départ — apprendre les bases</span>
+        </button>
+        <button id="btn-track-track2" class="track-select-btn">
+          <span class="track-select-name">CIRCUIT DE MONTAGNE</span>
+          <span class="track-select-subtitle">Circuit technique — dénivelé et épingles</span>
+        </button>
+        <button id="btn-track-track3" class="track-select-btn">
+          <span class="track-select-name">CIRCUIT NOCTURNE</span>
+          <span class="track-select-subtitle">Grande finale — ville la nuit</span>
+        </button>
+        <button id="btn-track-select-back" class="btn-secondary">← RETOUR</button>
+      </div>
     </div>
 
     <!-- Ecran Options -->
@@ -134,6 +166,7 @@
 
     <!-- HUD mode Karting -->
     <div id="karting-hud" class="hidden">
+      <div id="kart-race-badge" class="hidden">COURSE 1/3</div>
       <div class="kart-hud-top-left">
         <div id="kart-lap">TOUR 1/3</div>
         <div id="kart-position">POSITION 1/4</div>
@@ -145,9 +178,17 @@
       <div id="kart-offtrack" class="hidden">HORS PISTE</div>
       <div id="kart-powerup" class="hidden">OBJET : <span id="kart-powerup-name">—</span></div>
       <div id="kart-countdown" class="hidden">3</div>
+      <div id="kart-speed">0 km/h</div>
+      <div id="kart-track-name" class="kart-track-name"></div>
     </div>
 
-    <!-- Ecran résultats (karting) -->
+    <!-- Overlay de sensation de vitesse (vignette + traits), voir SpeedOverlay.js -->
+    <div id="speed-overlay" class="hidden">
+      <div class="speed-vignette"></div>
+      <div class="speed-lines"></div>
+    </div>
+
+    <!-- Ecran résultats (karting, course rapide) -->
     <div id="screen-race-results" class="screen hidden">
       <h1 class="title-glow victory">COURSE TERMINÉE</h1>
       <p id="race-results-score" class="subtitle"></p>
@@ -156,6 +197,38 @@
         <button id="btn-race-retry">REJOUER</button>
         <button id="btn-race-leaderboard" class="btn-secondary">LEADERBOARD</button>
         <button id="btn-race-menu" class="btn-secondary">MENU PRINCIPAL</button>
+      </div>
+    </div>
+
+    <!-- Ecran "RACE COMPLETE" (championnat — entre deux courses) -->
+    <div id="screen-race-complete" class="screen hidden">
+      <h1 class="title-glow victory">RACE COMPLETE</h1>
+      <div class="run-stats race-complete-stats">
+        <div class="run-stat">
+          <span class="run-stat-label">POSITION</span>
+          <span class="run-stat-value" id="race-complete-position">1ER</span>
+        </div>
+        <div class="run-stat">
+          <span class="run-stat-label">TIME</span>
+          <span class="run-stat-value" id="race-complete-time">00:00.00</span>
+        </div>
+        <div class="run-stat">
+          <span class="run-stat-label">POINTS</span>
+          <span class="run-stat-value" id="race-complete-points">0</span>
+        </div>
+      </div>
+      <div class="options-menu">
+        <button id="btn-race-complete-continue">CONTINUER</button>
+      </div>
+    </div>
+
+    <!-- Ecran final du championnat -->
+    <div id="screen-championship-results" class="screen hidden">
+      <h1 class="title-glow arcade-title">CHAMPIONSHIP RESULTS</h1>
+      <div id="championship-standings" class="championship-standings"></div>
+      <p id="championship-outcome" class="subtitle championship-outcome"></p>
+      <div class="options-menu">
+        <button id="btn-championship-continue">CONTINUER</button>
       </div>
     </div>
 
@@ -273,10 +346,21 @@
       <h1 class="title-glow arcade-title">LEADERBOARD</h1>
       <div class="menu-buttons">
         <button id="btn-leaderboard-adventure">AVENTURE</button>
-        <button id="btn-leaderboard-karting">KARTING</button>
+        <button id="btn-leaderboard-karting-open">KARTING</button>
         <button id="btn-leaderboard-superhero">SUPER-HÉROS</button>
         <button id="btn-leaderboard-fps">FPS</button>
         <button id="btn-leaderboard-select-back" class="btn-secondary">← RETOUR</button>
+      </div>
+    </div>
+
+    <!-- Sous-écran Leaderboard : un classement par circuit (voir CLAUDE.md, section Karting) -->
+    <div id="screen-leaderboard-karting-select" class="screen hidden">
+      <h1 class="title-glow arcade-title">KARTING</h1>
+      <div class="menu-buttons">
+        <button id="btn-leaderboard-karting-track1">CIRCUIT 1 — URBAIN</button>
+        <button id="btn-leaderboard-karting-track2">CIRCUIT 2 — MONTAGNE</button>
+        <button id="btn-leaderboard-karting-track3">CIRCUIT 3 — NOCTURNE</button>
+        <button id="btn-leaderboard-karting-select-back" class="btn-secondary">← RETOUR</button>
       </div>
     </div>
 

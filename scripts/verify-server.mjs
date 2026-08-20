@@ -58,14 +58,14 @@ try {
   console.log('\n=== B. Leaderboard : top 10 trié et tronqué ===');
   {
     for (let i = 0; i < 11; i++) {
-      const res = await fetch(`${base}/api/leaderboard/karting`, {
+      const res = await fetch(`${base}/api/leaderboard/karting-track1`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name: `P${i}`, score: i * 100, time: 60 - i }),
       });
       assert.equal(res.status, 201, `soumission ${i} devrait être acceptée`);
     }
-    const list = await (await fetch(`${base}/api/leaderboard/karting`)).json();
+    const list = await (await fetch(`${base}/api/leaderboard/karting-track1`)).json();
     check('11 soumissions -> top 10 tronqué à 10', list.length === 10, `longueur=${list.length}`);
     const sorted = list.every((e, i) => i === 0 || list[i - 1].score >= e.score);
     check('trié par score décroissant', sorted);

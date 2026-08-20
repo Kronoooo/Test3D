@@ -20,6 +20,9 @@ export class KartingHUD {
     this.powerUpEl = document.getElementById('kart-powerup');
     this.powerUpNameEl = document.getElementById('kart-powerup-name');
     this.countdownEl = document.getElementById('kart-countdown');
+    this.raceBadgeEl = document.getElementById('kart-race-badge');
+    this.trackNameEl = document.getElementById('kart-track-name');
+    this.speedEl = document.getElementById('kart-speed');
   }
 
   show() {
@@ -37,6 +40,7 @@ export class KartingHUD {
     this.bestEl.textContent = `Meilleur tour : ${state.bestLap !== null ? formatTime(state.bestLap) : '—'}`;
 
     this.offTrackEl.classList.toggle('hidden', !state.offTrack);
+    if (this.speedEl) this.speedEl.textContent = `${state.speedKmh} km/h`;
 
     if (state.heldPowerUp) {
       this.powerUpNameEl.textContent = POWERUP_LABELS[state.heldPowerUp] || state.heldPowerUp;
@@ -51,6 +55,15 @@ export class KartingHUD {
     } else {
       this.countdownEl.classList.add('hidden');
     }
+
+    // Badge "COURSE 2/3" — uniquement visible en mode CHAMPIONNAT (voir ChampionshipManager.js).
+    if (state.raceContext) {
+      this.raceBadgeEl.textContent = `COURSE ${state.raceContext.raceNumber}/${state.raceContext.totalRaces}`;
+      this.raceBadgeEl.classList.remove('hidden');
+    } else {
+      this.raceBadgeEl.classList.add('hidden');
+    }
+    if (this.trackNameEl && state.trackName) this.trackNameEl.textContent = state.trackName;
   }
 }
 

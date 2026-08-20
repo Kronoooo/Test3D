@@ -6,10 +6,13 @@ Contexte permanent pour Claude Code sur ce projet. À lire avant toute modificat
 
 **Retro Adventure** contient quatre jeux 3D en un, avec une direction artistique low-poly inspirée
 des jeux PS1/N64 (formes simples, flat shading, brouillard, ombres simples, pas de textures haute
-résolution — sauf l'exception documentée du mode FPS, voir "Vue et tir (FPS)" plus bas) :
+résolution — sauf les exceptions documentées du mode FPS et du mode Karting, voir "Vue et tir
+(FPS)" et "Système de course (karting)" plus bas) :
 
 - **Mode Aventure** : platformer 3e personne (plateformes, précipices, ennemis, collectibles).
-- **Mode Karting** : course arcade sur un circuit avec IA, tours, checkpoints et power-ups.
+- **Mode Karting** : jeu de course arcade complet façon PS1 — 3 circuits distincts (urbain,
+  montagne, nocturne), mode CHAMPIONNAT à 3 courses, 8 karts par course (joueur + 7 rivaux IA à
+  personnalité), voir "Système de course (karting)".
 - **Mode Super-héros** : vol 3D arcade au-dessus d'une petite ville, inspiré des jeux de
   super-héros volants N64 (Superman 64 en référence de gameplay, pas de copie — voir ASSETS.md),
   avec un parcours d'anneaux puis une mission de secours.
@@ -39,6 +42,7 @@ npm run build     # build de production dans dist/
 npm run preview   # sert le build de production
 npm run test:city    # vérification headless de la génération de ville (shared/cityGenerator.js)
 npm run test:server  # vérification headless du serveur optionnel (server/app.js)
+npm run test:tracks  # vérification headless des 3 circuits de karting (scripts/verify-tracks.mjs)
 
 npm install --prefix server   # une seule fois, backend optionnel — voir "Backend optionnel"
 npm run server                 # lance le backend optionnel (http://localhost:3001)
@@ -129,13 +133,30 @@ src/game/                     --- briques partagées par tous les modes ("core")
   Player.js, Enemies.js, Level.js, GameState.js   --- spécifiques au gameplay du mode aventure ---
 src/modes/                    --- un dossier par jeu ("games") ---
   adventure/AdventureMode.js    encapsule le mode aventure (scène, boucle, transitions)
-  karting/                      --- mode karting ---
-    KartingMode.js                 orchestration du mode (scène, karts, IA, power-ups, caméra, HUD state)
-    Circuit.js                     génération du circuit (piste, barrières, décor, checkpoints, pads)
-    Kart.js                        physique arcade du kart (accél/frein/drift/hors-piste) + mesh low-poly
-    AIController.js                IA à base de waypoints (un point "lookahead" sur le circuit)
+  karting/                      --- mode karting (3 circuits + championnat, voir section Karting) ---
+    KartingMode.js                 orchestration d'UNE course (scène, 8 karts, IA, power-ups, traces de
+                                    pneus, caméra dynamique, moteur audio continu, HUD state) — reçoit
+                                    `trackId`/`raceContext`, ne connaît PAS le championnat (voir main.js)
+    TrackManager.js                registre des circuits ({track1,track2,track3} + ordre du championnat)
+    tracks/track1.js, track2.js, track3.js   données pures par circuit (points de contrôle, largeur,
+                                    thème visuel, tunnels/ponts) — aucune logique, voir Circuit.js
+    Circuit.js                     buildCircuit(scene, trackDef) : générateur GÉNÉRIQUE (piste, barrières,
+                                    checkpoints/pads auto-espacés, signalétique auto-placée aux virages
+                                    détectés, grille de départ à 8) — un 4e circuit n'est qu'un fichier
+                                    de données de plus dans tracks/, cette logique ne change pas
+    CircuitDecor.js                 décor par thème (urbain/montagne/nocturne), dispatché depuis Circuit.js
+    CircuitStructures.js            structures réutilisables entre thèmes (tunnels, ponts, tribunes,
+                                    lampadaires, panneaux publicitaires, immeubles à fenêtres, voitures garées)
+    Racers.js                       roster fixe des 7 rivaux IA (nom/couleur/profil de personnalité) +
+                                    AI_PROFILES (aggressive/balanced/steady) — partagé par KartingMode et
+                                    ChampionshipManager pour une identité de rival cohérente entre courses
+    ChampionshipManager.js          séquence des 3 courses, barème de points, classement cumulé — vit dans
+                                    main.js, PAS dans KartingMode (recréé à chaque course, voir plus bas)
+    Kart.js                        physique arcade du kart (accél/frein/drift/hors-piste) + mesh low-poly détaillé
+    AIController.js                IA à base de waypoints (lookahead) + profil de personnalité (Racers.js)
     RaceManager.js                 tours, checkpoints ordonnés (anti-triche), chrono, classement
     PowerUps.js                    pads, ramassage, effets (boost/bouclier/missile/piège)
+    TireTrail.js                    traces de pneus en drift (pool de segments réutilisés, jamais recréés)
   superhero/                     --- mode super-héros ---
     SuperHeroMode.js                orchestration du mode (scène, caméra dynamique, effets de vitesse, HUD state)
     City.js                         buildCityVisuals(scene, cityData) : construction Three.js (rues, lampadaires,
@@ -151,6 +172,8 @@ src/modes/                    --- un dossier par jeu ("games") ---
     Enemies.js                      3 types d'ennemis, FSM idle/chase/attack/hurt/death
     Boss.js                         boss de fin (FPSBoss), FSM simple + phases dérivées de la vie restante
 src/ui/HUD.js, KartingHUD.js, SuperHeroHUD.js, FPSHUD.js, ControlsMenu.js, AudioMenu.js, InputDebug.js, LeaderboardUI.js   HUD/menus DOM
+src/ui/SpeedOverlay.js          vignette/traits de vitesse en DOM/CSS (karting) — pas de post-processing
+                                  Three.js, opacité pilotée par une variable CSS (`--speed-ratio`)
 src/audio/
   AudioManager.js                 SFX procéduraux, bus de volume musique/effets, persistance localStorage
   MusicEngine.js                  musique "house piano" générée en direct (voir section Musique)
@@ -161,6 +184,9 @@ scripts/verify-input.mjs    vérification headless permanente du pipeline clavie
                               "Pièges connus"
 scripts/verify-city-generator.mjs   idem pour shared/cityGenerator.js (`npm run test:city`) — voir "Backend optionnel"
 scripts/verify-server.mjs            idem pour server/app.js (`npm run test:server`) — voir "Backend optionnel"
+scripts/verify-tracks.mjs            idem pour les 3 circuits de karting (`npm run test:tracks`) : absence
+                                       d'auto-intersection, grille de départ à 8, tour complet pour chaque
+                                       profil d'IA — voir "Système de course (karting)" et "Pièges connus"
 shared/                     --- ESM pur, partagé entre le client et le serveur optionnel, voir "Backend optionnel" ---
   leaderboardSchema.js         validation du leaderboard (GAME_IDS/normalizeEntry/normalizeList...), extraite
                                 depuis src/game/Leaderboard.js pour que le serveur applique les mêmes règles
@@ -181,13 +207,23 @@ pour un prototype : voir `docs/architecture.md`.
 - Commentaires en français, code (noms de variables/fonctions) en anglais.
 - Pas de classe/état global implicite : tout passe par des instances explicites (les modes, leurs
   entités) construites/détruites par `main.js`.
-- Les matériaux Three.js utilisent toujours `flatShading: true`, jamais de texture — c'est la
-  direction artistique du projet, à respecter pour tout nouvel élément visuel. **Exception
-  documentée** : `FPSLevel.js` applique une texture procédurale "blocky" (petit `CanvasTexture`
-  dessiné en JS, `NearestFilter`, aucun fichier image — voir `blockyTexture()`) sur les murs/sols,
-  pour le rendu "textures basse résolution" typique des FPS PS1, en gardant `flatShading: true`.
-  Ne pas étendre cette exception aux 3 autres modes (aplats de couleur unie voulus) ni la confondre
-  avec un vrai asset externe (voir ASSETS.md : c'est toujours 100% généré par code).
+- Les matériaux Three.js utilisent toujours `flatShading: true`. Pas de texture **sauf exception
+  documentée** — c'est la direction artistique de base du projet, à respecter pour tout nouvel
+  élément visuel dans l'aventure et le super-héros. Deux exceptions, toutes deux via de petits
+  `CanvasTexture` dessinés en JS et échantillonnés en `NearestFilter` (aucun fichier image, voir
+  ASSETS.md : toujours 100% généré par code, jamais un vrai asset externe) :
+  - `FPSLevel.js` (`blockyTexture()`/`warningSignTexture()`/`hazardStripeTexture()`) sur les
+    murs/sols/signalétique, pour le rendu "textures basse résolution" typique des FPS PS1.
+  - `RetroTextures.js` (asphalte, terre, herbe, façades, tôle des barrières, roche, écorce,
+    pastilles numérotées des karts), utilisé par tout le mode Karting (`Circuit.js`/
+    `CircuitDecor.js`/`CircuitStructures.js`/`Kart.js`) depuis la refonte visuelle — voir
+    "Système de course (karting)". La plupart de ces textures ont une base **volontairement
+    claire/neutre**, teintée via `material.color` plutôt que la couleur finale déjà cuite dedans
+    (exception : `rockTexture()`/`barkTexture()`, qui reçoivent leur couleur directement — dans
+    ce cas le matériau garde `color: 0xffffff` pour ne pas la multiplier deux fois, piège déjà
+    rencontré en écrivant cette refonte : une base de texture sombre multipliée par une couleur
+    déjà sombre assombrit le résultat à l'excès).
+  Ne pas étendre ces exceptions à l'aventure ni au super-héros (aplats de couleur unie voulus).
 - Les fonctions de mise à jour prennent `dt` (delta time en secondes) en premier paramètre.
 - Éléments répétés en grand nombre (barrières, arbres, rochers du circuit) : `THREE.InstancedMesh`,
   pas un mesh par instance — voir `Circuit.js`.
@@ -282,37 +318,162 @@ pour un prototype : voir `docs/architecture.md`.
   géométrie sur la scène **suivante** après `dispose()` reste sûr (Three.js recompile simplement
   au prochain rendu) : c'est pour ça que `Level.js` peut garder son objet `MATS` en singleton de
   module sans précaution particulière.
+- **`material.dispose()` ne libère PAS les textures qu'il référence** (`material.map`,
+  `emissiveMap`...) — même famille de piège que `scene.remove(mesh)` ci-dessus, juste un cran plus
+  loin dans la chaîne de ressources. Resté invisible tant qu'aucun mode n'utilisait de texture ;
+  `disposeObject3D` (`SceneSetup.js`) dispose désormais explicitement chaque slot de texture d'un
+  matériau traversé, en plus du matériau lui-même — nécessaire depuis que le karting utilise des
+  `CanvasTexture` procédurales (voir "Conventions de code" et "Système de course (karting)").
+  Disposer une texture **partagée** entre plusieurs matériaux (ex. `facadeTexture()` clonée pour
+  chaque immeuble d'un circuit, voir `CircuitStructures.buildBuilding`) plusieurs fois ne pose
+  aucun problème : `Texture.dispose()` est idempotent côté Three.js.
 
 ## Système de course (karting)
 
-- **Circuit** : grand tracé en boucle fermée (`CONTROL_POINTS` dans `Circuit.js`, ~560m, 320
-  échantillons) organisé en sections nommées et clairement identifiables visuellement (décor variant
-  par zone, voir `SECTIONS`/`buildDecor`) : ligne droite de départ -> virages -> section technique
-  (chicane) -> montée -> descente -> grande ligne droite -> derniers virages -> arrivée. Conçu en
-  forme de "stade" allongé (deux longues lignes droites reliées par deux complexes de virages)
-  précisément pour garantir par construction qu'aucune section ne repasse près d'une autre — voir
-  `docs/architecture.md` pour le détail et la méthode de validation (simulation headless : absence
-  d'auto-intersection, virages franchissables, IA capable de boucler les 3 tours aux deux extrêmes
-  de `skill`). Si le tracé est encore modifié, revalider avec la même méthode plutôt qu'en jugeant
-  au visuel seul.
+Jeu de course arcade complet façon PS1 (esprit Ridge Racer, pas une copie — voir ASSETS.md) : 3
+circuits distincts, mode CHAMPIONNAT à 3 courses, 8 karts par course (joueur + 7 rivaux IA à
+personnalité), sensation de vitesse (caméra dynamique, traces de pneus, overlay de vitesse,
+moteur audio continu), leaderboard par circuit.
+
+- **`TrackManager.js` : un générateur GÉNÉRIQUE, pas 3 implémentations séparées.**
+  `Circuit.js` exporte `buildCircuit(scene, trackDef)` qui ne connaît AUCUNE logique propre à un
+  circuit particulier — seules les *données* (`src/modes/karting/tracks/track1.js`/`track2.js`/
+  `track3.js` : points de contrôle, largeur, thème visuel, tunnels/ponts) changent d'un circuit à
+  l'autre. Un 4e circuit futur n'est qu'un fichier de données de plus + une entrée dans
+  `TrackManager.TRACKS`/`TRACK_ORDER`, aucune logique à dupliquer. Généralisations qui rendent ça
+  possible (toutes dans `Circuit.js`) :
+  - **Checkpoints et pads de power-up auto-espacés** par formule sur la longueur du tracé
+    (`Math.max(MIN, Math.round(length / SPACING))`, fractions régulières) plutôt qu'un array de
+    fractions authoré à la main par circuit — garde le même niveau d'anti-triche (~40-45m entre
+    deux éléments, largement sous toute distance de raccourci exploitable) sans authoring x3.
+  - **Signalétique (panneaux/tonneaux/piles de pneus) placée automatiquement** aux virages
+    détectés par delta d'angle de tangente entre échantillons voisins (`detectSharpTurns`), pas à
+    la main par circuit.
+  - **Thème visuel** (`trackDef.theme` : couleurs ciel/sol/piste/barrières, brouillard,
+    intensités ambiante/soleil, `decorSet`) pilote les matériaux — voir `CircuitDecor.js`
+    (dispatch `urban`/`mountain`/`night`) et `CircuitStructures.js` (tunnels, ponts, tribunes,
+    lampadaires, panneaux publicitaires, immeubles à fenêtres émissives, voitures garées,
+    réutilisables entre les 3 thèmes).
+  - **Grille de départ à 8 positions** (4 rangées de 2, décalées derrière la ligne).
+- **3 circuits, progression de difficulté** (voir `tracks/*.js`) :
+  - `track1` **CIRCUIT URBAIN** : reprend la forme "stade" (deux longues lignes droites reliées
+    par deux complexes de virages) du tracé original du projet, déjà validée par simulation
+    headless — élévation adoucie (0-7m), large (11m), un tunnel sur la grande ligne droite, décor
+    `urban` (immeubles, lampadaires, voitures garées, tribunes, panneaux publicitaires).
+  - `track2` **CIRCUIT DE MONTAGNE** : tracé XZ distinct, plus étroit (8m), dénivelé important
+    (0 à 52m), épingles, tunnel de col au sommet, pylônes de pont sur la descente, décor
+    `mountain` (pins, rochers, falaises, barrières jaune/noir façon glissière de montagne).
+  - `track3` **CIRCUIT NOCTURNE** : tracé XZ distinct, le plus large (12m) et le plus long,
+    ambiance nuit (brouillard/éclairage sombres, immeubles à fenêtres émissives, lampadaires
+    bleutés), tunnel + échangeur surélevé **décoratif** avant la ligne d'arrivée — voir "Portée
+    assumée" plus bas : le tracé reste une seule voie, l'échangeur ne fait pas partie du circuit.
+  - Circuits en ordre de difficulté croissante = `TrackManager.TRACK_ORDER`, aussi l'ordre du
+    championnat.
+- **Validation des tracés** : `npm run test:tracks` (`scripts/verify-tracks.mjs`, permanent, même
+  patron headless que `verify-input.mjs`) vérifie pour les 3 circuits l'absence
+  d'auto-intersection (distance XZ minimale entre sections non adjacentes, voir piège ci-dessous),
+  la grille de départ à 8, et qu'un tour complet est bouclé par chacun des 3 profils d'IA. **À
+  relancer systématiquement si un `controlPoints` de `tracks/*.js` change** — ne pas juger un
+  tracé au visuel seul (même règle que pour le circuit karting original, voir docs/architecture.md).
+- **Piège à connaître pour tout futur tracé** : `getTrackProgress` (utilisé pour l'IA, le
+  classement, le hors-piste) ne compare que X/Z, jamais Y — deux sections du tracé proches en XZ
+  mais à des altitudes différentes (ex. un pont qui passerait "au-dessus" d'une autre section)
+  tromperaient donc ce calcul même si elles ne se croisent pas visuellement en 3D. La marge de
+  sécurité anti-auto-intersection doit rester une marge XZ pure, pas une marge 3D — c'est ce que
+  vérifie `verify-tracks.mjs`.
 - **Progression** : `getTrackProgress(circuit, position)` (dans `Circuit.js`) retrouve le point le
   plus proche sur les échantillons du circuit (recherche brute sur les ~320 points, uniformément
   espacés par longueur d'arc) et renvoie la distance parcourue + l'écart latéral par rapport à
   l'axe (utilisé pour la détection hors-piste).
 - **Anti-triche** : un tour n'est validé que si le kart a franchi **tous les checkpoints dans
-  l'ordre** (`kart.nextCheckpoint` incrémenté un par un, 12 checkpoints répartis sur tout le tracé)
-  avant de repasser sur la ligne départ/arrivée — voir `RaceManager._completeLap`. Un demi-tour sur
-  la ligne, ou un raccourci qui saute un ou plusieurs checkpoints, ne valident donc pas de tour.
+  l'ordre** (`kart.nextCheckpoint` incrémenté un par un) avant de repasser sur la ligne
+  départ/arrivée — voir `RaceManager._completeLap`. Un demi-tour sur la ligne, ou un raccourci qui
+  saute un ou plusieurs checkpoints, ne valident donc pas de tour.
 - **Classement** : trié par distance totale parcourue (`(lap-1)*trackLength + progressDistance`),
-  recalculé chaque frame dans `RaceManager.update`.
-- **IA** : `AIController` vise un point "lookahead" plus loin sur la piste (pas de pathfinding,
-  le circuit est un simple anneau de points) et module l'accélération selon l'angle à corriger.
-  Chaque IA a un `skill` (0.85–1.15) pour varier les vitesses de pointe et permettre les
-  dépassements.
+  recalculé chaque frame dans `RaceManager.update` — inchangé par le passage à 8 racers (déjà
+  générique sur la taille de `racers`).
+- **IA et roster** (`Racers.js`) : 7 rivaux **fixes** (nom/couleur/profil), même ordre à chaque
+  course pour qu'un rival garde son identité d'une course à l'autre au sein d'un championnat.
+  `AIController` vise un point "lookahead" plus loin sur la piste (pas de pathfinding, le circuit
+  est un simple anneau de points) et module l'accélérateur selon l'angle à corriger ET selon le
+  `profile` du rival (`AI_PROFILES` : `aggressive` lève très peu le pied en virage et ne plafonne
+  jamais l'accélérateur ; `balanced` intermédiaire ; `steady` plafonne l'accélérateur et lève
+  beaucoup le pied en virage — plus lent en moyenne mais très régulier). Un `skill` individuel
+  (0.94-1.10, tiré à la construction du kart) s'ajoute par-dessus le profil pour que deux IA du
+  même profil ne soient jamais parfaitement identiques. Pas de dépassement stratégique — conforme
+  à "pas besoin d'une IA extrêmement complexe" du brief produit.
 - **Power-ups** : un seul objet détenu à la fois (`kart.heldPowerUp`), utilisé via
   `PowerUpSystem.use(kart)`. Les IA utilisent automatiquement leur objet dès qu'elles en
   ramassent un (comportement simple, voir `AIController.consumePendingPowerUpUse`) — elles ne
   visent pas stratégiquement.
+- **Championnat** (`ChampionshipManager.js`) : séquence les 3 circuits dans l'ordre de
+  `TRACK_ORDER`, barème de points classique (`[10,8,6,5,4,3,2,1]` du 1er au 8e, 0 au-delà,
+  `POINTS_TABLE`), classement cumulé par nom de racer. **Vit dans `main.js`, PAS dans
+  `KartingMode`** : `KartingMode` est recréé entièrement à chaque course (voir "Architecture
+  multi-mode" — aucune instance de mode ne survit à plusieurs courses), donc l'état qui doit
+  survivre au-delà d'une seule course (classement cumulé, progression dans la séquence) ne peut
+  pas lui appartenir. `main.js` garde `currentKartingTrackId`/`currentChampionship` au niveau du
+  module : c'est ce qui permet à RESTART/pause de relancer la BONNE course sans jamais
+  réinitialiser un championnat en cours (voir "Recommencer (touche R)"). `KartingMode` reçoit
+  seulement `raceContext` (`{raceNumber, totalRaces}`, facultatif) pour l'affichage HUD
+  ("COURSE 2/3") — il ne connaît jamais le classement lui-même. Après chaque course, l'écran
+  "RACE COMPLETE" (position/temps/points) précède soit la course suivante (CONTINUER, automatique,
+  pas de re-sélection de circuit), soit l'écran final "CHAMPIONSHIP RESULTS" (classement +
+  CHAMPION!/2E PLACE/...) une fois les 3 courses jouées. "MENU PRINCIPAL" (depuis la pause ou
+  n'importe quel écran de fin) abandonne un championnat en cours (`goToMenu()` remet
+  `currentChampionship` à `null`), comme n'importe quel autre retour au menu abandonne la partie.
+- **Sensation de vitesse** : `KartingMode._updateCamera` fait varier `tpCamera.distance` et
+  `camera.fov` selon la vitesse (même patron que `SuperHeroMode._updateCamera` — recul + léger
+  élargissement du FOV), plus un tremblement de caméra bref au contact d'un mur (`_shakeStrength`,
+  décroissance exponentielle). `dispose()` restaure le FOV d'origine (même piège que pour le
+  super-héros, voir "Points importants Three.js"). `SpeedOverlay.js` (DOM/CSS, pas de
+  post-processing Three.js — délibéré, voir CLAUDE.md règle "reste dans le style PS1") superpose
+  une vignette + des traits radiaux dont l'opacité suit `speedRatio` du HUD via une variable CSS.
+  `TireTrail.js` pose des traces de pneus derrière tout kart en drift (joueur ET IA), un pool de
+  segments **réutilisés** (jamais recréés par frame, voir le piège Three.js documenté plus haut).
+  `AudioManager.startEngine()/updateEngine(speedRatio)/stopEngine()` fait tourner un moteur
+  continu (pitch/gain liés à la vitesse) pendant toute la course, démarré/arrêté par
+  `KartingMode` (constructeur/`dispose()`/fin de course) — le seul son de ce fichier tenu vivant
+  sur plusieurs frames plutôt que déclenché en un coup. `ParticleSystem` (`src/game/Particles.js`,
+  déjà utilisé par les autres modes, pas un système dédié en plus) ajoute poussière hors-piste
+  (bursts périodiques tant que le joueur roule hors piste à vitesse notable), étincelles au choc
+  contre une barrière (tout kart, pas seulement le joueur) et un flash au déclenchement d'un
+  boost. Le HUD affiche aussi un compteur de vitesse (`#kart-speed`, km/h cosmétique — voir
+  `SPEED_TO_KMH` dans `KartingMode.js`, même patron que `SuperHeroMode.js`).
+- **Décor texturé + profondeur** (refonte visuelle, voir "Conventions de code" pour la règle
+  générale sur les textures) : asphalte/terre/herbe/façades/tôle/roche/écorce via
+  `RetroTextures.js`, appliqués dans `Circuit.js` (piste, bande de transition piste→herbe,
+  barrières, sol) et `CircuitDecor.js`/`CircuitStructures.js` (immeubles, rochers/falaises,
+  troncs). Une **bande de terre/gravier** (`Circuit.buildShoulders`) évite la coupure brutale
+  route/herbe. Un **arrière-plan lointain** (`CircuitStructures.buildMountainBackdrop`/
+  `buildSkylineBackdrop`, appelé depuis `CircuitDecor.js`) ajoute un vrai plan "arrière-plan"
+  (montagnes pour le circuit 2, skyline pour les circuits 1/3) au-delà du décor proche déjà posé —
+  donne la profondeur "premier plan piste / plan moyen décor / arrière-plan" demandée. **Piège
+  trouvé en l'écrivant** : le rayon de cet anneau d'arrière-plan doit rester au-delà de
+  l'empreinte RÉELLE du tracé (`bounds`, voir `getTrackBounds`), pas seulement dans la portée du
+  brouillard (`theme.fogFar`) — un grand circuit étalé (le circuit 2 notamment) peut avoir des
+  points bien plus loin de son propre centre que `fogFar`, auquel cas un arrière-plan dimensionné
+  seulement sur le brouillard traverserait le tracé lui-même. `CircuitDecor.backdropRadius()`
+  prend toujours le plus grand des deux (hors de l'empreinte du tracé d'abord, proche de
+  `fogFar` ensuite) — ne pas revenir à un rayon basé sur `fogFar` seul sans revalider par capture
+  d'écran à plusieurs endroits du tracé, pas seulement à la ligne de départ.
+- **Karts : silhouette liée au profil + pastille numérotée** (`Kart.js`) : `buildKartMesh(color,
+  accentColor, { variant, number })` — `variant` (`aggressive`/`balanced`/`steady`, réutilise
+  directement `Racers.js`/`AI_PROFILES`, pas un système de personnalisation visuelle séparé)
+  ajuste légèrement largeur/hauteur/taille du becquet/de l'arceau ; `number` (joueur=1, rivaux
+  2-8 dans l'ordre du roster) pose une pastille (`RetroTextures.numberDecalTexture`) sur les deux
+  flancs, lisible qu'on double par la gauche ou la droite. Phares avant ajoutés (toujours
+  légèrement émissifs, pas de bascule jour/nuit — voir "Portée assumée" plus bas).
+- **Leaderboard par circuit** (voir "Score et leaderboard arcade") : 3 ids
+  (`karting-track1`/`karting-track2`/`karting-track3`) plutôt qu'un seul `karting` générique — des
+  temps de tour de circuits de longueurs différentes n'ont pas de sens comparés dans le même top
+  10.
+- **Portée assumée** : l'échangeur autoroutier/pont du circuit 3 est un élément **visuel**
+  (pylônes, silhouette de bretelle, voir `CircuitDecor.buildOverpassSilhouette`) — le tracé reste
+  une seule voie en anneau (topologie actuelle, voir `docs/architecture.md`), pas un réseau de
+  routes alternatives. Les phares des karts sont toujours légèrement émissifs (pas de bascule
+  jour/nuit selon le thème du circuit) : simplification volontaire, le gain visuel d'une vraie
+  bascule ne justifiait pas de faire transiter l'information de thème jusqu'à `Kart.js`.
 
 ## Vol et missions (super-héros)
 
@@ -504,6 +665,10 @@ qu'un lancement normal ou que RECOMMENCER en pause** : nouvelle instance de mode
 via `disposeActiveMode()`. Le reset est donc réellement complet par construction (position, vies/
 gemmes/ennemis, tours/checkpoints/IA/power-ups, mission/timer, vie/armure/munitions/clés/portes...
 — voir "Architecture multi-mode") sans code de réinitialisation dédié à écrire ni à maintenir.
+**Karting en championnat** : `startKarting()` sans argument reprend ses valeurs par défaut
+(`currentKartingTrackId`/`currentChampionship`, tenues au niveau du module `main.js`), donc
+RESTART relance la course EN COURS sur le MÊME circuit sans jamais réinitialiser le classement
+cumulé du championnat — voir "Système de course (karting)".
 
 ## Musique (house piano procédurale)
 
@@ -519,21 +684,36 @@ depuis un fichier borné, il n'y a **par construction aucune coupure audible** e
 boucle — ne pas remplacer ce système par un fichier audio bouclé sans préserver cette propriété.
 `AudioManager` expose `startMusic(track)`, `stopMusic()`, `pauseMusic()`/`resumeMusic()` (utilisées
 par la pause), et deux bus de volume (`setMusicVolume`/`setSfxVolume`, en 0–1) persistés en
-`localStorage` et pilotés depuis OPTIONS → AUDIO (`ui/AudioMenu.js`).
+`localStorage` et pilotés depuis OPTIONS → AUDIO (`ui/AudioMenu.js`). **Les 3 circuits karting et
+le championnat réutilisent ce même preset `'karting'`** plutôt que d'en ajouter un par circuit ou
+un pour le championnat (choix délibéré, même raisonnement que le FPS qui réutilise sa musique pour
+le combat de boss — voir "Vue et tir (FPS)") : la victoire au championnat est signalée par une
+fanfare courte en un-shot (`AudioManager.championshipWin()`), pas un 5e morceau `MusicEngine`.
+`AudioManager` fait aussi tourner un moteur de kart continu pendant une course
+(`startEngine()`/`updateEngine(speedRatio)`/`stopEngine()`, un oscillateur tenu vivant plutôt
+qu'un son déclenché par frame — voir "Système de course (karting)") : c'est un SFX, pas une piste
+`MusicEngine`, il tourne EN PLUS de la musique, pas à sa place.
 
 ## Score et leaderboard arcade
 
-- **Générique par construction, pas 4 implémentations séparées** : `src/game/Leaderboard.js`
-  (`LeaderboardStore`) ne connaît que des ids de chaîne (`GAME_IDS = ['adventure', 'karting',
-  'superhero', 'fps']`) — ajouter un 5e jeu un jour ne demande qu'un id de plus dans `GAME_IDS`/
-  `GAME_LABELS`, aucun autre code à toucher. `src/ui/LeaderboardUI.js` (l'overlay de saisie du
-  pseudo + le rendu du tableau top 10) ne connaît pas non plus les modes de jeu, seulement
-  `LeaderboardStore` — même patron que `ControlsMenu`/`AudioMenu` (DOM pur, pas de dépendance
-  Three.js).
-- **Persistance** : un seul objet `{ adventure: [...], karting: [...], superhero: [...], fps: [...] }`
-  en `localStorage` (`retro-adventure-leaderboard-v1`, même convention de clé versionnée que
-  `KeyBindings.js`/`AudioManager.js`), chaque tableau trié par score décroissant et tronqué à 10
-  entrées à chaque `submit()` — jamais plus de 10 entrées stockées par jeu.
+- **Générique par construction, pas N implémentations séparées** : `src/game/Leaderboard.js`
+  (`LeaderboardStore`) ne connaît que des ids de chaîne (`GAME_IDS = ['adventure',
+  'karting-track1', 'karting-track2', 'karting-track3', 'superhero', 'fps']`) — ajouter un jeu (ou
+  un circuit karting de plus) un jour ne demande qu'un id de plus dans `GAME_IDS`/`GAME_LABELS`,
+  aucun autre code à toucher. `src/ui/LeaderboardUI.js` (l'overlay de saisie du pseudo + le rendu
+  du tableau top 10) ne connaît pas non plus les modes de jeu, seulement `LeaderboardStore` —
+  même patron que `ControlsMenu`/`AudioMenu` (DOM pur, pas de dépendance Three.js). **Karting a un
+  id de classement PAR CIRCUIT** (pas un seul `karting` générique, voir "Système de course
+  (karting)") : des temps de tour de circuits de longueurs différentes n'ont pas de sens comparés
+  dans le même top 10 — `main.js` calcule l'id (`karting-${trackId}`) au moment de soumettre le
+  score, pas via une table statique appState -> gameId comme les 3 autres modes
+  (`APP_STATE_TO_GAME_ID` exclut délibérément karting pour cette raison). Migration silencieuse :
+  d'anciennes entrées sous l'id `karting` (avant l'introduction des 3 circuits) restent en
+  `localStorage` mais ne sont plus jamais lues/écrites.
+- **Persistance** : un seul objet `{ adventure: [...], 'karting-track1': [...], ..., superhero:
+  [...], fps: [...] }` en `localStorage` (`retro-adventure-leaderboard-v1`, même convention de clé
+  versionnée que `KeyBindings.js`/`AudioManager.js`), chaque tableau trié par score décroissant et
+  tronqué à 10 entrées à chaque `submit()` — jamais plus de 10 entrées stockées par jeu/circuit.
 - **Score calculé par mode, jamais par `main.js`** — sauf pour Aventure/Karting/Super-héros où le
   calcul vit dans `main.js` (`computeAdventureScore`/`computeKartingScore`) faute de données
   suffisantes dans les callbacks `onGameOver`/`onVictory`/`onFinish`/`onComplete` déjà existants
@@ -564,13 +744,19 @@ par la pause), et deux bus de volume (`setMusicVolume`/`setSfxVolume`, en 0–1)
   en tout début du listener Échap de `main.js`, plutôt que de compter sur l'ordre
   d'enregistrement — voir "Pièges connus" pour la règle générale à en tirer.
 - **Navigation** : MENU PRINCIPAL → LEADERBOARD → sélection du jeu → top 10 → ← RETOUR — même
-  patron que OPTIONS → CONTRÔLES. Trois origines possibles pour l'écran "top 10"
-  (`leaderboardListBackTarget` dans `main.js` : `'select'`/`'menu'`/`'pause'`) : les boutons
-  LEADERBOARD des 7 écrans de fin de partie et le bouton LEADERBOARD du menu PAUSE sautent
-  directement l'étape de sélection (le jeu est déjà connu) ; les premiers reviennent au menu
-  principal depuis la liste (via `goToMenu()`, jamais un simple changement d'écran — voir
-  "Pièges connus" pour le bug de scène/musique orpheline que ça corrige), le second ramène à
-  l'écran PAUSE (`returnToPauseScreen()`) sans jamais abandonner la partie en cours.
+  patron que OPTIONS → CONTRÔLES. Karting insère un sous-écran de plus (`screen-leaderboard-
+  karting-select`, un classement par circuit) entre la sélection et le top 10 : le bouton KARTING
+  de l'écran de sélection principal (`btn-leaderboard-karting-open`, hors boucle `GAME_IDS` — ce
+  n'est pas un gameId) ouvre ce sous-écran plutôt qu'un top 10 directement. Quatre origines
+  possibles pour l'écran "top 10" (`leaderboardListBackTarget` dans `main.js` :
+  `'select'`/`'karting-select'`/`'menu'`/`'pause'`) : les boutons LEADERBOARD des 7 écrans de fin
+  de partie et le bouton LEADERBOARD du menu PAUSE sautent directement à l'étape finale (le jeu —
+  et pour karting, le circuit — est déjà connu) ; les 3 boutons `btn-leaderboard-karting-trackN`
+  utilisent `'karting-select'` (retour au sous-écran karting, pas à la sélection principale) ; les
+  écrans de fin reviennent au menu principal depuis la liste (via `goToMenu()`, jamais un simple
+  changement d'écran — voir "Pièges connus" pour le bug de scène/musique orpheline que ça
+  corrige), la pause ramène à l'écran PAUSE (`returnToPauseScreen()`) sans jamais abandonner la
+  partie en cours.
 - **Synchronisation serveur optionnelle** (`src/net/LeaderboardSync.js`, voir "Backend
   optionnel") : décore `LeaderboardStore` en gardant `getTop`/`isHighScore`/`submit`
   **synchrones** — `submit()` persiste en local d'abord (inchangé), puis pousse le score vers le
@@ -610,15 +796,48 @@ toute modification :
    lancer systématiquement si `KeyBindings.js`, `InputManager.js`, `Player.js`,
    `ThirdPersonCamera.js`, `KartingMode.js`, `SuperHeroMode.js`, `Kart.js` ou `Hero.js`
    changent.
+2bis. `npm run test:tracks` doit passer (script headless permanent,
+   `scripts/verify-tracks.mjs`, voir "Système de course (karting)") : absence d'auto-intersection,
+   grille de départ à 8, tour complet bouclé par chaque profil d'IA — sur les 3 circuits. À lancer
+   systématiquement si un `controlPoints` de `src/modes/karting/tracks/*.js` change.
 3. `npm run dev`, ouvrir le jeu : le menu principal doit afficher les 4 boutons (AVENTURE,
-   KARTING, SUPER HERO, FPS) + OPTIONS.
+   KARTING, SUPER HERO, FPS) + OPTIONS. KARTING ouvre un sous-menu (COURSE RAPIDE / CHAMPIONNAT),
+   pas directement une course.
 4. **Mode Aventure** : déplacement/course/saut/attaque, un précipice, la plateforme mobile et
    celle qui tombe, un ennemi de chaque type, une chute mortelle + respawn, la victoire.
-5. **Mode Karting** : décompte 3-2-1-GO, accélération/frein/marche arrière/virage/drift, sortie de
-   piste (ralentissement), un **tour complet** avec passage de tous les checkpoints dans l'ordre
-   (le circuit est long — ~560m, 12 checkpoints — vérifier qu'aucune section ne semble se
-   raccourcir ou se raccrocher au hasard), les 3 IA qui bouclent aussi la course, un power-up de
-   chaque type, la fin de course (3 tours) et l'écran de résultats.
+5. **Mode Karting** :
+   - **Course rapide** : depuis KARTING → COURSE RAPIDE, lancer CHAQUE circuit (1 URBAIN, 2
+     MONTAGNE, 3 NOCTURNE) au moins une fois — décompte 3-2-1-GO, accélération/frein/marche
+     arrière/virage/drift, sortie de piste (ralentissement), un **tour complet** avec passage de
+     tous les checkpoints dans l'ordre, les 7 IA qui bouclent aussi la course (peloton à 8 karts),
+     un power-up de chaque type, la fin de course (3 tours) et l'écran de résultats — le
+     classement LEADERBOARD de l'écran de résultats doit ouvrir le classement du BON circuit.
+   - **Sensation de vitesse** : la caméra doit reculer/le FOV s'élargir légèrement en accélérant,
+     un tremblement bref au contact d'une barrière (avec étincelles), des traces de pneus visibles
+     pendant un drift prolongé (joueur et IA), de la poussière visible en roulant hors piste, un
+     flash de particules au déclenchement d'un boost, un overlay de traits/vignette qui
+     s'intensifie avec la vitesse, le grondement du moteur qui monte en régime, et le compteur de
+     vitesse (km/h) qui varie de façon cohérente.
+   - **Décor propre à chaque circuit, texturé, avec profondeur** : immeubles à façades texturées/
+     tribunes/voitures garées/panneaux (circuit 1), pins/rochers/falaises texturés (circuit 2),
+     skyline nocturne à fenêtres allumées + échangeur surélevé décoratif (circuit 3) ; asphalte
+     grainé et bande de terre/gravier bien visible entre la piste et l'herbe sur les 3 circuits
+     (pas de coupure brutale route/herbe) ; une silhouette lointaine (montagnes circuit 2, skyline
+     circuits 1/3) doit être visible à l'horizon SANS jamais remplir l'écran ou "boucher" la vue
+     (voir CLAUDE.md, "Système de course (karting)" — piège du rayon d'arrière-plan trop petit
+     pour un grand circuit, vérifier en particulier autour de la ligne de départ du circuit 2).
+     Chaque kart doit porter une pastille numérotée sur les flancs et de petits phares avant ; les
+     rivaux doivent avoir une silhouette légèrement différente selon leur profil (agressif =
+     trapu/becquet large, régulier = plus haut/arceau massif). Le tunnel de chaque circuit doit se
+     traverser sans collision fantôme (murs/plafond correctement alignés sur la piste).
+   - **Championnat** : KARTING → CHAMPIONNAT lance la course 1 (badge HUD "COURSE 1/3") ; à
+     l'arrivée, l'écran RACE COMPLETE affiche position/temps/points cohérents, CONTINUER enchaîne
+     automatiquement la course 2 (badge "COURSE 2/3", MÊME roster de rivaux) sans repasser par la
+     sélection de circuit ; après la course 3, l'écran CHAMPIONSHIP RESULTS affiche le classement
+     cumulé trié par points et CHAMPION!/2E PLACE/... cohérent avec la position finale du joueur ;
+     RESTART/pause pendant une course du championnat ne doit PAS réinitialiser les points déjà
+     acquis ; MENU PRINCIPAL pendant un championnat en cours doit l'abandonner proprement (un
+     nouveau CHAMPIONNAT reparties à zéro).
 5bis. **Mode FPS** : clic sur le canvas pour capturer la souris (pointer lock), déplacement/
    saut/sprint, viser à la souris, tir principal + tir secondaire visé, changement d'arme (1/2/3),
    les 3 types d'ennemis, le piège au sol identifiable AVANT d'y marcher (panneaux + rayures +
@@ -643,14 +862,17 @@ toute modification :
    OPTIONS, lui-même ramenant au menu principal ou à la pause selon d'où OPTIONS a été ouvert —
    voir "Pièges connus" pour le bug de débordement que ça a corrigé.
 10. **Leaderboard** : depuis le menu principal, LEADERBOARD → un jeu → top 10 (vide au premier
-    lancement) → ← RETOUR (deux niveaux). Terminer une partie avec un score qui entre dans le top
-    10 doit afficher l'overlay NEW HIGH SCORE ; taper 3-6 caractères alphanumériques, Retour
-    arrière pour corriger, Entrée pour valider (désactivé sous 3 caractères), Échap pour annuler
-    sans enregistrer. Le score doit apparaître dans le bon classement (jamais celui d'un autre
-    jeu), rester après un rechargement de page (`localStorage`), et le bouton LEADERBOARD de
-    chaque écran de fin de partie doit ouvrir directement le classement du jeu concerné. Le
-    bouton LEADERBOARD du menu PAUSE doit ouvrir directement le classement du jeu en pause et
-    "← RETOUR" doit ramener à la pause (pas au menu) sans avoir interrompu la partie.
+    lancement) → ← RETOUR (deux niveaux) ; pour KARTING, un niveau de plus (← RETOUR à trois
+    niveaux) : LEADERBOARD → KARTING → un des 3 circuits → top 10 → ← RETOUR ramène au sous-écran
+    des 3 circuits, pas à la sélection principale. Terminer une course avec un temps qui entre
+    dans le top 10 **du bon circuit** doit afficher l'overlay NEW HIGH SCORE ; taper 3-6
+    caractères alphanumériques, Retour arrière pour corriger, Entrée pour valider (désactivé sous
+    3 caractères), Échap pour annuler sans enregistrer. Le score doit apparaître dans le bon
+    classement (jamais celui d'un autre jeu NI d'un autre circuit karting), rester après un
+    rechargement de page (`localStorage`), et le bouton LEADERBOARD de chaque écran de fin de
+    partie doit ouvrir directement le classement du jeu (et, pour karting, du circuit) concerné.
+    Le bouton LEADERBOARD du menu PAUSE doit ouvrir directement le classement du jeu/circuit en
+    pause et "← RETOUR" doit ramener à la pause (pas au menu) sans avoir interrompu la partie.
 11. **Backend optionnel** (voir "Backend optionnel", `docs/backend.md`) : `npm run test:city` et
     `npm run test:server` doivent passer. Manuellement, serveur ÉTEINT : les 4 modes se lancent
     normalement, Super-héros affiche brièvement "CHARGEMENT DE LA VILLE..." puis charge la ville

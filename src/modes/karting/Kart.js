@@ -1,11 +1,12 @@
 import * as THREE from 'three';
 import { getTrackProgress } from './Circuit.js';
+import { numberDecalTexture } from './RetroTextures.js';
 
 // Physique de kart arcade : accélération/freinage simples, virage dépendant de la
 // vitesse, dérapage (drift) avec glissement latéral et mini-turbo à la sortie, et
 // ralentissement hors-piste. Volontairement pas une simulation réaliste.
 
-const MAX_SPEED = 24;
+export const MAX_SPEED = 24; // exporté pour KartingMode (speedRatio caméra/audio/HUD)
 const REVERSE_MAX_SPEED = 9;
 const ACCEL = 16;
 const BRAKE_DECEL = 30;
@@ -31,19 +32,60 @@ function mat(color, opts = {}) {
   return new THREE.MeshStandardMaterial({ color, flatShading: true, roughness: 0.8, metalness: 0.1, ...opts });
 }
 
-// Kart low-poly : châssis + cabine + 4 roues (cylindres), assemblé par primitives.
-export function buildKartMesh(bodyColor) {
+// Silhouette liée au profil de personnalité IA (voir Racers.js/AI_PROFILES — pas un système
+// visuel séparé) : appliquée en post-traitement (échelle de quelques sous-meshes + du groupe
+// entier) plutôt qu'en dupliquant toute la géométrie par variante. `aggressive` = plus bas/plus
+// large, becquet plus gros ; `steady` = plus haut/robuste, arceau plus massif ; `balanced` = les
+// proportions d'origine (facteurs à 1). Voir CLAUDE.md, section Karting.
+const VARIANT_PARAMS = {
+  aggressive: { width: 1.07, height: 0.94, spoiler: 1.3, rollBar: 0.85 },
+  steady: { width: 0.98, height: 1.08, spoiler: 0.8, rollBar: 1.3 },
+  balanced: { width: 1, height: 1, spoiler: 1, rollBar: 1 },
+};
+
+// Kart low-poly, plus détaillé que le prototype d'origine (voir CLAUDE.md, section Karting) :
+// châssis + cabine + pare-brise + arceau + rétroviseurs + échappements + becquet sur pieds +
+// phares + feu de stop + pastille numérotée + 4 roues à jantes, assemblé par primitives
+// (`flatShading`, plus la pastille numérotée en texture procédurale — voir RetroTextures.js et
+// CLAUDE.md, "Conventions de code"). `accentColor` permet une livrée à 2 tons (bande sur le
+// becquet), `variant` la silhouette liée au profil (voir ci-dessus), `number` la pastille
+// (joueur=1, rivaux 2-8 dans l'ordre du roster) — voir Racers.js.
+export function buildKartMesh(bodyColor, accentColor = 0x1c1c22, { variant = 'balanced', number = null } = {}) {
+  const v = VARIANT_PARAMS[variant] || VARIANT_PARAMS.balanced;
   const group = new THREE.Group();
+  const darkMat = mat(0x22222a);
+  const accentMat = mat(accentColor, { emissive: accentColor, emissiveIntensity: 0.15 });
 
   const body = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.4, 2.6), mat(bodyColor));
   body.position.y = 0.45;
   body.castShadow = true;
   group.add(body);
 
-  const cabin = new THREE.Mesh(new THREE.BoxGeometry(1, 0.5, 1.1), mat(0x2b2b33));
+  // Bas de caisse plus large (élargisseurs d'ailes) : rend la silhouette plus "voiture de
+  // course" qu'un simple pavé, sans ajouter de géométrie coûteuse.
+  const skirt = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.16, 2.2), darkMat);
+  skirt.position.y = 0.22;
+  group.add(skirt);
+
+  const cabin = new THREE.Mesh(new THREE.BoxGeometry(1, 0.5, 1.1), darkMat);
   cabin.position.set(0, 0.85, -0.2);
   cabin.castShadow = true;
   group.add(cabin);
+
+  // Pare-brise incliné (plan simple, pas de texture) — silhouette "cockpit ouvert" façon
+  // kart/prototype plutôt qu'une berline fermée.
+  const windshield = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.35, 0.06), mat(0x9fd8ff, { transparent: true, opacity: 0.55, emissive: 0x2a4a5a, emissiveIntensity: 0.2 }));
+  windshield.position.set(0, 0.98, 0.32);
+  windshield.rotation.x = -0.5;
+  group.add(windshield);
+
+  // Arceau de sécurité derrière le pilote (taille selon `variant`, voir VARIANT_PARAMS)
+  const rollBar = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.05, 5, 8, Math.PI), darkMat);
+  rollBar.position.set(0, 1.15, -0.65);
+  rollBar.rotation.x = Math.PI / 2;
+  rollBar.rotation.z = Math.PI;
+  rollBar.scale.setScalar(v.rollBar);
+  group.add(rollBar);
 
   const nose = new THREE.Mesh(new THREE.ConeGeometry(0.7, 0.9, 4), mat(bodyColor));
   nose.rotation.x = Math.PI / 2;
@@ -53,12 +95,60 @@ export function buildKartMesh(bodyColor) {
   nose.castShadow = true;
   group.add(nose);
 
-  const spoiler = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.35, 0.15), mat(0x2b2b33));
-  spoiler.position.set(0, 0.9, -1.3);
+  // Phares avant (toujours légèrement émissifs — simplification volontaire, pas de bascule
+  // jour/nuit, voir CLAUDE.md "ne pas perdre de temps sur des détails invisibles")
+  const headlightMat = mat(0xfff6d8, { emissive: 0xfff6d8, emissiveIntensity: 0.6 });
+  const headlightGeo = new THREE.SphereGeometry(0.09, 6, 5);
+  for (const x of [-0.32, 0.32]) {
+    const headlight = new THREE.Mesh(headlightGeo, headlightMat);
+    headlight.position.set(x, 0.5, 1.7);
+    group.add(headlight);
+  }
+
+  // Becquet sur pieds (plutôt qu'un simple pavé collé au châssis) + bande d'accent livrée —
+  // taille selon `variant` (un becquet plus gros ne change QUE l'échelle du becquet, pas des
+  // pieds qui le supportent, pour éviter qu'il ne s'en détache visuellement).
+  const spoilerL = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.35, 0.08), darkMat);
+  const spoilerR = spoilerL.clone();
+  spoilerL.position.set(-0.65, 0.75, -1.3);
+  spoilerR.position.set(0.65, 0.75, -1.3);
+  group.add(spoilerL, spoilerR);
+  const spoiler = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.12, 0.4), darkMat);
+  spoiler.position.set(0, 0.95, -1.3);
+  spoiler.scale.set(1, v.spoiler, v.spoiler);
+  spoiler.castShadow = true;
   group.add(spoiler);
+  const spoilerStripe = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.05, 0.42), accentMat);
+  spoilerStripe.position.set(0, 1.01, -1.3);
+  spoilerStripe.scale.set(1, v.spoiler, v.spoiler);
+  group.add(spoilerStripe);
+
+  // Rétroviseurs
+  for (const side of [-1, 1]) {
+    const mirror = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.12, 0.05), darkMat);
+    mirror.position.set(side * 0.58, 0.98, 0.55);
+    group.add(mirror);
+  }
+
+  // Échappements doubles à l'arrière
+  const exhaustGeo = new THREE.CylinderGeometry(0.07, 0.09, 0.4, 6);
+  for (const x of [-0.35, 0.35]) {
+    const exhaust = new THREE.Mesh(exhaustGeo, mat(0x8a8a92, { metalness: 0.6, roughness: 0.4 }));
+    exhaust.rotation.x = Math.PI / 2;
+    exhaust.position.set(x, 0.35, -1.35);
+    group.add(exhaust);
+  }
+
+  // Feu de stop arrière (s'allume au freinage, piloté par Kart.update())
+  const brakeLightMat = mat(0xff2b2b, { emissive: 0xff2b2b, emissiveIntensity: 0.15 });
+  const brakeLight = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.14, 0.08), brakeLightMat);
+  brakeLight.position.set(0, 0.6, -1.32);
+  group.add(brakeLight);
 
   const wheelGeo = new THREE.CylinderGeometry(0.35, 0.35, 0.32, 8);
+  const rimGeo = new THREE.CylinderGeometry(0.16, 0.16, 0.34, 6);
   const wheelMat = mat(0x1c1c1c, { roughness: 1 });
+  const rimMat = mat(0xcfcfd6, { metalness: 0.4, roughness: 0.5 });
   const wheels = [];
   for (const [x, z] of [
     [-0.85, 0.9],
@@ -66,12 +156,17 @@ export function buildKartMesh(bodyColor) {
     [-0.85, -0.9],
     [0.85, -0.9],
   ]) {
+    const wheelGroup = new THREE.Group();
     const wheel = new THREE.Mesh(wheelGeo, wheelMat);
     wheel.rotation.z = Math.PI / 2;
-    wheel.position.set(x, 0.35, z);
     wheel.castShadow = true;
-    group.add(wheel);
-    wheels.push(wheel);
+    wheelGroup.add(wheel);
+    const rim = new THREE.Mesh(rimGeo, rimMat);
+    rim.rotation.z = Math.PI / 2;
+    wheelGroup.add(rim);
+    wheelGroup.position.set(x, 0.35, z);
+    group.add(wheelGroup);
+    wheels.push(wheelGroup);
   }
 
   // Petite lueur du réacteur pour le feedback de boost
@@ -79,15 +174,38 @@ export function buildKartMesh(bodyColor) {
   boostGlow.position.set(0, 0.5, -1.4);
   group.add(boostGlow);
 
-  return { group, wheels, body, boostGlow };
+  // Pastille numérotée sur les deux flancs (comme un vrai numéro de course, lisible qu'on
+  // double le kart par la gauche ou par la droite) — voir RetroTextures.numberDecalTexture.
+  // Une seule texture/un seul matériau, partagés par les deux décalques de CE kart (pas encore
+  // partagés entre karts : chaque kart a un numéro différent).
+  if (number != null) {
+    const decalMat = new THREE.MeshBasicMaterial({ map: numberDecalTexture(number, 0xffffff, 0x1a1a1a) });
+    const decalGeo = new THREE.PlaneGeometry(0.34, 0.34);
+    for (const side of [-1, 1]) {
+      const decal = new THREE.Mesh(decalGeo, decalMat);
+      decal.position.set(side * 0.76, 0.5, 0);
+      decal.rotation.y = (side * Math.PI) / 2;
+      group.add(decal);
+    }
+  }
+
+  // Silhouette : becquet/arceau déjà mis à l'échelle individuellement ci-dessus (pour ne pas
+  // déformer leurs pieds/leur position) ; la largeur/hauteur d'ensemble du kart (`v.width`/
+  // `v.height`) s'applique en tout dernier sur le groupe entier — plus simple et sûr que de
+  // ré-ajuster chaque sous-mesh un par un pour un effet "plus bas et large"/"plus haut et
+  // robuste" tout aussi lisible.
+  group.scale.set(v.width, v.height, 1);
+
+  return { group, wheels, body, boostGlow, brakeLight };
 }
 
 export class Kart {
-  constructor(scene, color, spawn, { isPlayer = false } = {}) {
-    const { group, wheels, boostGlow } = buildKartMesh(color);
+  constructor(scene, color, spawn, { isPlayer = false, accentColor, variant, number } = {}) {
+    const { group, wheels, boostGlow, brakeLight } = buildKartMesh(color, accentColor, { variant, number });
     this.mesh = group;
     this.wheels = wheels;
     this.boostGlow = boostGlow;
+    this.brakeLight = brakeLight;
     scene.add(this.mesh);
 
     this.isPlayer = isPlayer;
@@ -158,6 +276,7 @@ export class Kart {
     // --- Accélération / freinage ---
     const slowFactor = this.slowTimer > 0 ? 0.45 : 1;
     if (!this.finished) {
+      this.braking = this.throttleInput < -0.05 && this.speed > 0.5; // pilote le feu de stop
       if (this.throttleInput > 0.05) {
         this.speed += ACCEL * this.throttleInput * slowFactor * dt;
       } else if (this.throttleInput < -0.05) {
@@ -281,5 +400,9 @@ export class Kart {
     const steerAngle = this.steerInput * 0.4;
     this.wheels[0].rotation.y = steerAngle;
     this.wheels[1].rotation.y = steerAngle;
+
+    // Feu de stop : allumé au freinage, sensation "gratuite" comme le flash de tir du FPS
+    // (voir CLAUDE.md) — pas de minuteur séparé, juste lié à l'état de freinage du frame.
+    if (this.brakeLight) this.brakeLight.material.emissiveIntensity = this.braking ? 1.2 : 0.15;
   }
 }

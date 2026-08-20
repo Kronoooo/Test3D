@@ -8,6 +8,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "test:input": "node scripts/verify-input.mjs",
+    "test:tracks": "node scripts/verify-tracks.mjs",
     "test:city": "node scripts/verify-city-generator.mjs",
     "test:server": "node scripts/verify-server.mjs",
     "server": "node server/index.js"

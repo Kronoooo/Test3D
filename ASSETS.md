@@ -31,7 +31,8 @@ jour (licence CC0/domaine public/redistribution explicitement autorisée uniquem
 | Catégorie | Origine | Fichier(s) |
 |---|---|---|
 | Personnage, ennemis | Primitives Three.js assemblées en code (Box, Icosahedron...) | `src/game/Player.js`, `src/game/Enemies.js` |
-| Kart, décor de circuit | Primitives Three.js + `InstancedMesh` pour les éléments répétés | `src/modes/karting/Kart.js`, `Circuit.js` |
+| Kart, 3 circuits (piste, décor urbain/montagne/nocturne : immeubles, tribunes, lampadaires, panneaux, voitures garées, tunnels/ponts, arrière-plan lointain) | Primitives Three.js + `InstancedMesh` pour les éléments répétés | `src/modes/karting/Kart.js`, `Circuit.js`, `CircuitDecor.js`, `CircuitStructures.js`, `tracks/*.js` |
+| Textures basse résolution du karting (asphalte, terre, herbe, façades d'immeubles, tôle des barrières, roche, écorce, pastilles numérotées des karts) | `THREE.CanvasTexture` dessinée par code (petits canvas, `NearestFilter`), pas de fichier image | `src/modes/karting/RetroTextures.js` |
 | Végétation / props (herbe, fleurs, champignons, panneaux, tonneaux, cascade) | Primitives Three.js, réutilisées entre les deux modes | `src/game/Vegetation.js` |
 | Niveau aventure | Géométrie codée en dur (boîtes, formes simples) | `src/game/Level.js` |
 | Héros volant, ville (immeubles, rues, lampadaires, voitures, parc, ciel/nuages) | Primitives Three.js + `InstancedMesh` pour les éléments répétés (lampadaires, voitures) | `src/modes/superhero/Hero.js`, `City.js` |

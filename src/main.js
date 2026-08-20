@@ -4,6 +4,7 @@ import { InputManager } from './game/InputManager.js';
 import { KeyBindingsStore } from './game/KeyBindings.js';
 import { HUD } from './ui/HUD.js';
 import { KartingHUD, formatTime } from './ui/KartingHUD.js';
+import { SpeedOverlay } from './ui/SpeedOverlay.js';
 import { SuperHeroHUD } from './ui/SuperHeroHUD.js';
 import { FPSHUD } from './ui/FPSHUD.js';
 import { ControlsMenu } from './ui/ControlsMenu.js';
@@ -12,6 +13,8 @@ import { InputDebug } from './ui/InputDebug.js';
 import { AudioManager } from './audio/AudioManager.js';
 import { AdventureMode } from './modes/adventure/AdventureMode.js';
 import { KartingMode } from './modes/karting/KartingMode.js';
+import { TRACK_ORDER } from './modes/karting/TrackManager.js';
+import { ChampionshipManager } from './modes/karting/ChampionshipManager.js';
 import { SuperHeroMode } from './modes/superhero/SuperHeroMode.js';
 import { FPSMode } from './modes/fps/FPSMode.js';
 import { LeaderboardStore, GAME_IDS } from './game/Leaderboard.js';
@@ -26,6 +29,7 @@ const keyBindings = new KeyBindingsStore();
 const input = new InputManager(canvas, keyBindings);
 const hud = new HUD();
 const kartingHud = new KartingHUD();
+const speedOverlay = new SpeedOverlay();
 const heroHud = new SuperHeroHUD();
 const fpsHud = new FPSHUD();
 const audio = new AudioManager();
@@ -75,6 +79,8 @@ const App = {
   MENU: 'menu',
   ADVENTURE: 'adventure',
   KARTING: 'karting',
+  KARTING_MENU: 'karting-menu',
+  KARTING_TRACK_SELECT: 'karting-track-select',
   SUPERHERO: 'superhero',
   FPS: 'fps',
   OPTIONS: 'options',
@@ -99,12 +105,17 @@ const screens = {
   gameover: document.getElementById('screen-gameover'),
   victory: document.getElementById('screen-victory'),
   raceResults: document.getElementById('screen-race-results'),
+  kartingMenu: document.getElementById('screen-karting-menu'),
+  kartingTrackSelect: document.getElementById('screen-karting-track-select'),
+  raceComplete: document.getElementById('screen-race-complete'),
+  championshipResults: document.getElementById('screen-championship-results'),
   pause: document.getElementById('screen-pause'),
   heroFailed: document.getElementById('screen-hero-failed'),
   heroComplete: document.getElementById('screen-hero-complete'),
   fpsGameover: document.getElementById('screen-fps-gameover'),
   fpsVictory: document.getElementById('screen-fps-victory'),
   leaderboardSelect: document.getElementById('screen-leaderboard-select'),
+  leaderboardKartingSelect: document.getElementById('screen-leaderboard-karting-select'),
   leaderboardList: document.getElementById('screen-leaderboard-list'),
 };
 
@@ -131,6 +142,7 @@ function hideAllScreens() {
   for (const el of Object.values(screens)) el.classList.add('hidden');
   hud.hide();
   kartingHud.hide();
+  speedOverlay.hide();
   heroHud.hide();
   fpsHud.hide();
 }
@@ -152,7 +164,10 @@ function goToMenu() {
   hideAllScreens();
   screens.menu.classList.remove('hidden');
   audio.stopMusic();
+  audio.stopEngine();
   appState = App.MENU;
+  currentChampionship = null; // MENU PRINCIPAL abandonne un championnat en cours, comme
+  // n'importe quel autre "retour au menu" abandonne la partie en cours (voir CLAUDE.md).
   refreshTitleHint();
 }
 
@@ -239,26 +254,79 @@ function startAdventure() {
 }
 
 // --- Lancement du mode Karting ---
-function startKarting() {
+// Contexte courant retenu au niveau du module (pas dans KartingMode, qui est recréé à chaque
+// course, voir CLAUDE.md "Architecture multi-mode") : quel circuit relancer sur RESTART/pause,
+// et le championnat en cours le cas échéant (`null` en course rapide). C'est ce qui permet à
+// RESTART de relancer la BONNE course sans jamais réinitialiser un championnat en cours.
+let currentKartingTrackId = 'track1';
+let currentChampionship = null; // ChampionshipManager | null — voir ChampionshipManager.js
+
+function ordinal(position) {
+  if (!position) return '—';
+  return position === 1 ? '1ER' : `${position}E`;
+}
+
+function startKarting(trackId = currentKartingTrackId, championship = currentChampionship) {
   disposeActiveMode();
   hideAllScreens();
   startRunTimer();
 
-  activeMode = new KartingMode({ camera, canvas, input, audio, keyBindings });
+  currentKartingTrackId = trackId;
+  currentChampionship = championship;
+  const raceContext = championship ? { raceNumber: championship.raceNumber, totalRaces: championship.totalRaces } : null;
+
+  activeMode = new KartingMode({ camera, canvas, input, audio, keyBindings, trackId, raceContext });
   activeMode.onFinish = (results) => {
     hideAllScreens();
     kartingHud.hide();
-    renderRaceResults(results);
+    speedOverlay.hide();
     const { score, time } = computeKartingScore(results.find((r) => r.isPlayer));
-    document.getElementById('race-results-score').textContent =
-      time !== null ? `Temps : ${formatTime(time)} — Score : ${score}` : `Score : ${score}`;
-    screens.raceResults.classList.remove('hidden');
-    maybeOfferHighScore('karting', score, time);
+    const gameId = `karting-${trackId}`; // classement par circuit (voir CLAUDE.md, section Karting)
+
+    if (championship) {
+      const summary = championship.recordRaceResults(results);
+      document.getElementById('race-complete-position').textContent = ordinal(summary.position);
+      document.getElementById('race-complete-time').textContent = summary.finishTime !== null ? formatTime(summary.finishTime) : '—';
+      document.getElementById('race-complete-points').textContent = String(summary.points);
+      screens.raceComplete.classList.remove('hidden');
+    } else {
+      renderRaceResults(results);
+      document.getElementById('race-results-score').textContent =
+        time !== null ? `Temps : ${formatTime(time)} — Score : ${score}` : `Score : ${score}`;
+      screens.raceResults.classList.remove('hidden');
+    }
+    maybeOfferHighScore(gameId, score, time);
   };
 
   kartingHud.show();
+  speedOverlay.show();
   appState = App.KARTING;
   clock = new THREE.Clock();
+}
+
+// Ecran final du championnat (voir ChampionshipManager.js) : classement cumulé + CHAMPION!/
+// position finale. Réutilise .race-results-list/.race-result-row (déjà stylées) plutôt que de
+// dupliquer du CSS pour un tableau qui a exactement la même forme.
+function showChampionshipResults() {
+  hideAllScreens();
+  const list = document.getElementById('championship-standings');
+  list.innerHTML = '';
+  list.className = 'race-results-list championship-standings';
+  currentChampionship.getStandings().forEach((s, i) => {
+    const row = document.createElement('div');
+    row.className = 'race-result-row' + (s.isPlayer ? ' is-player' : '');
+    row.innerHTML = `<span>${i + 1}. ${s.name}</span><span>${s.points} PTS</span>`;
+    list.appendChild(row);
+  });
+  const playerPosition = currentChampionship.getPlayerFinalPosition();
+  const outcomeEl = document.getElementById('championship-outcome');
+  if (playerPosition === 1) {
+    outcomeEl.textContent = 'CHAMPION !';
+    audio.championshipWin();
+  } else {
+    outcomeEl.textContent = `${ordinal(playerPosition)} PLACE`;
+  }
+  screens.championshipResults.classList.remove('hidden');
 }
 
 // --- Lancement du mode Super-héros ---
@@ -344,10 +412,42 @@ function renderRaceResults(results) {
 
 // --- Boutons : menu principal ---
 document.getElementById('btn-mode-adventure').addEventListener('click', startAdventure);
-document.getElementById('btn-mode-karting').addEventListener('click', startKarting);
+document.getElementById('btn-mode-karting').addEventListener('click', openKartingMenu);
 document.getElementById('btn-mode-superhero').addEventListener('click', startSuperHero);
 document.getElementById('btn-mode-fps').addEventListener('click', startFPS);
 document.getElementById('btn-leaderboard').addEventListener('click', openLeaderboardSelect);
+
+// --- Sous-menu KARTING : COURSE RAPIDE (sélection de circuit) / CHAMPIONNAT (voir CLAUDE.md,
+// section Karting) — même patron de navigation que MENU -> OPTIONS -> CONTRÔLES.
+function openKartingMenu() {
+  hideAllScreens();
+  screens.kartingMenu.classList.remove('hidden');
+  appState = App.KARTING_MENU;
+}
+document.getElementById('btn-karting-menu-back').addEventListener('click', () => {
+  hideAllScreens();
+  screens.menu.classList.remove('hidden');
+  appState = App.MENU;
+});
+document.getElementById('btn-karting-quickrace').addEventListener('click', () => {
+  hideAllScreens();
+  screens.kartingTrackSelect.classList.remove('hidden');
+  appState = App.KARTING_TRACK_SELECT;
+});
+document.getElementById('btn-track-select-back').addEventListener('click', openKartingMenu);
+for (const trackId of TRACK_ORDER) {
+  document.getElementById(`btn-track-${trackId}`).addEventListener('click', () => startKarting(trackId, null));
+}
+document.getElementById('btn-karting-championship').addEventListener('click', () => {
+  const championship = new ChampionshipManager();
+  startKarting(championship.currentTrackId, championship);
+});
+document.getElementById('btn-race-complete-continue').addEventListener('click', () => {
+  if (!currentChampionship) return;
+  if (currentChampionship.isComplete) showChampionshipResults();
+  else startKarting(currentChampionship.currentTrackId, currentChampionship);
+});
+document.getElementById('btn-championship-continue').addEventListener('click', goToMenu);
 
 // --- Boutons : options / contrôles / audio (accessibles depuis le menu ET la pause) ---
 document.getElementById('btn-options').addEventListener('click', () => openOptions(App.MENU));
@@ -406,9 +506,11 @@ let leaderboardListBackTarget = 'select'; // 'select' | 'menu' | 'pause'
 // openLeaderboardList ci-dessous).
 let leaderboardCurrentGameId = null;
 
+// Karting n'est pas dans cette table : le classement karting est par circuit
+// (`karting-${currentKartingTrackId}`, voir CLAUDE.md section Karting) et donc calculé au point
+// d'appel plutôt que via une table statique appState -> gameId.
 const APP_STATE_TO_GAME_ID = {
   [App.ADVENTURE]: 'adventure',
-  [App.KARTING]: 'karting',
   [App.SUPERHERO]: 'superhero',
   [App.FPS]: 'fps',
 };
@@ -416,6 +518,14 @@ const APP_STATE_TO_GAME_ID = {
 function openLeaderboardSelect() {
   hideAllScreens();
   screens.leaderboardSelect.classList.remove('hidden');
+  appState = App.LEADERBOARD_SELECT;
+}
+
+// Sous-écran du leaderboard karting : un classement par circuit (voir CLAUDE.md, section
+// Karting) — même patron de navigation que openLeaderboardSelect().
+function openKartingLeaderboardSelect() {
+  hideAllScreens();
+  screens.leaderboardKartingSelect.classList.remove('hidden');
   appState = App.LEADERBOARD_SELECT;
 }
 
@@ -453,18 +563,25 @@ function returnToPauseScreen() {
 // laissée non nettoyée — voir CLAUDE.md, section Leaderboard / Pièges connus pour le bug que
 // ça corrige (scène et musique orphelines après LEADERBOARD -> ← RETOUR).
 document.getElementById('btn-leaderboard-select-back').addEventListener('click', goToMenu);
+document.getElementById('btn-leaderboard-karting-open').addEventListener('click', openKartingLeaderboardSelect);
+document.getElementById('btn-leaderboard-karting-select-back').addEventListener('click', openLeaderboardSelect);
 for (const gameId of GAME_IDS) {
-  document.getElementById(`btn-leaderboard-${gameId}`).addEventListener('click', () => openLeaderboardList(gameId, 'select'));
+  // Les 3 classements karting vivent dans le sous-écran dédié (voir
+  // openKartingLeaderboardSelect ci-dessus) : leur "← RETOUR" doit y ramener, pas à l'écran
+  // de sélection principal.
+  const backTarget = gameId.startsWith('karting-') ? 'karting-select' : 'select';
+  document.getElementById(`btn-leaderboard-${gameId}`).addEventListener('click', () => openLeaderboardList(gameId, backTarget));
 }
 document.getElementById('btn-leaderboard-list-back').addEventListener('click', () => {
   if (leaderboardListBackTarget === 'select') openLeaderboardSelect();
+  else if (leaderboardListBackTarget === 'karting-select') openKartingLeaderboardSelect();
   else if (leaderboardListBackTarget === 'pause') returnToPauseScreen();
   else goToMenu();
 });
 
 document.getElementById('btn-gameover-leaderboard').addEventListener('click', () => openLeaderboardList('adventure', 'menu'));
 document.getElementById('btn-victory-leaderboard').addEventListener('click', () => openLeaderboardList('adventure', 'menu'));
-document.getElementById('btn-race-leaderboard').addEventListener('click', () => openLeaderboardList('karting', 'menu'));
+document.getElementById('btn-race-leaderboard').addEventListener('click', () => openLeaderboardList(`karting-${currentKartingTrackId}`, 'menu'));
 document.getElementById('btn-hero-failed-leaderboard').addEventListener('click', () => openLeaderboardList('superhero', 'menu'));
 document.getElementById('btn-hero-complete-leaderboard').addEventListener('click', () => openLeaderboardList('superhero', 'menu'));
 document.getElementById('btn-fps-gameover-leaderboard').addEventListener('click', () => openLeaderboardList('fps', 'menu'));
@@ -473,9 +590,10 @@ document.getElementById('btn-fps-victory-leaderboard').addEventListener('click',
 // Bouton LEADERBOARD du menu pause (voir plus haut) : ouvre directement le classement du
 // jeu actuellement en pause, "← RETOUR" ramène à la pause (pas au menu) — voir
 // returnToPauseScreen(). C'est le correctif du bug rapporté : avant, ce bouton n'existait
-// tout simplement pas.
+// tout simplement pas. Karting : classement par circuit (voir APP_STATE_TO_GAME_ID plus haut).
 document.getElementById('btn-pause-leaderboard').addEventListener('click', () => {
-  openLeaderboardList(APP_STATE_TO_GAME_ID[pausedAppState] || 'adventure', 'pause');
+  const gameId = pausedAppState === App.KARTING ? `karting-${currentKartingTrackId}` : APP_STATE_TO_GAME_ID[pausedAppState] || 'adventure';
+  openLeaderboardList(gameId, 'pause');
 });
 
 // --- Boutons : fin de partie (aventure) ---
@@ -484,7 +602,7 @@ document.getElementById('btn-gameover-menu').addEventListener('click', goToMenu)
 document.getElementById('btn-menu').addEventListener('click', goToMenu);
 
 // --- Boutons : résultats de course (karting) ---
-document.getElementById('btn-race-retry').addEventListener('click', startKarting);
+document.getElementById('btn-race-retry').addEventListener('click', () => startKarting());
 document.getElementById('btn-race-menu').addEventListener('click', goToMenu);
 
 // --- Boutons : fin de mission (super-héros) ---
@@ -626,7 +744,9 @@ function animate() {
     renderer.render(activeMode.scene, camera);
   } else if (appState === App.KARTING && activeMode) {
     activeMode.update(dt);
-    kartingHud.update(activeMode.getHudState());
+    const kartState = activeMode.getHudState();
+    kartingHud.update(kartState);
+    speedOverlay.update(kartState.speedRatio);
     renderer.render(activeMode.scene, camera);
   } else if (appState === App.SUPERHERO && activeMode) {
     activeMode.update(dt);

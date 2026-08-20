@@ -68,12 +68,26 @@ export function createSceneWithFog(skyColor, fogNear, fogFar, { ambientIntensity
 // indéfiniment des ressources GPU jamais libérées (audit du bug Z/S, voir CLAUDE.md
 // "Pièges connus"). Réutiliser un même matériau/géométrie sur la scène SUIVANTE après
 // dispose() reste sûr : Three.js recompile simplement le programme au prochain rendu.
+// Slots de texture usuels d'un MeshStandardMaterial/MeshBasicMaterial — `material.dispose()` NE
+// libère PAS les textures qu'il référence (comportement Three.js documenté), il faut les
+// disposer explicitement. Resté sans effet tant qu'aucun mode n'utilisait de texture (voir
+// CLAUDE.md, "Conventions de code") ; nécessaire depuis que le karting utilise des
+// `CanvasTexture` procédurales (`RetroTextures.js`) — sans ça, chaque RECOMMENCER/relance de
+// circuit fuirait des textures GPU, exactement le genre de fuite déjà documenté pour les
+// géométries/matériaux (voir "Pièges connus"). Disposer une texture PARTAGÉE entre plusieurs
+// matériaux plusieurs fois (ex. `facadeTexture()` réutilisée par tous les immeubles d'un
+// circuit) est sans danger : `Texture.dispose()` est idempotent côté Three.js.
+const TEXTURE_SLOTS = ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'aoMap', 'alphaMap'];
+
 export function disposeObject3D(root) {
   root.traverse((obj) => {
     if (obj.geometry) obj.geometry.dispose();
     if (obj.material) {
       const materials = Array.isArray(obj.material) ? obj.material : [obj.material];
-      for (const m of materials) m.dispose();
+      for (const m of materials) {
+        for (const slot of TEXTURE_SLOTS) if (m[slot]) m[slot].dispose();
+        m.dispose();
+      }
     }
     // InstancedMesh (entre autres) expose son propre dispose() pour libérer les buffers
     // d'instance (matrice/couleur par instance), indépendants de geometry/material.

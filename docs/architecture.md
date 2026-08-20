@@ -156,6 +156,53 @@ dans l'ordre avant de repasser sur la ligne d'arrivée (`RaceManager`). Alternat
 compter que la distance totale parcourue (sans checkpoints) — plus simple, mais permet de
 tricher en faisant un aller-retour rapide près de la ligne sans faire le tour complet.
 
+**Piège potentiel pour un futur tracé** : `getTrackProgress` (IA, classement, hors-piste)
+compare des positions en X/Z uniquement, jamais en Y. Deux sections du même circuit proches en
+XZ mais à des altitudes différentes (un pont "au-dessus" d'une autre section, par exemple)
+tromperaient donc ce calcul même si elles ne se croisent jamais visuellement en 3D — la marge de
+sécurité anti-auto-intersection doit rester une marge XZ pure. C'est pour ça que
+`scripts/verify-tracks.mjs` calcule sa distance minimale entre sections non adjacentes en XZ, pas
+en 3D (voir section suivante).
+
+## 3 circuits karting : un générateur générique paramétré par des données, pas 3 implémentations
+
+**Décision** : `Circuit.js` expose `buildCircuit(scene, trackDef)` — une seule fonction, sans
+aucune branche spécifique à un circuit particulier. Ce qui distingue les 3 circuits
+(`src/modes/karting/tracks/track1.js`/`track2.js`/`track3.js`) est entièrement contenu dans
+`trackDef` : points de contrôle, largeur de piste, thème visuel (couleurs, brouillard,
+`decorSet`), plages de tunnels/ponts. Trois généralisations rendent ça possible sans perdre la
+rigueur du tracé original (checkpoints serrés, décor jamais sur la trajectoire) :
+checkpoints/pads de power-up **auto-espacés** par une formule sur la longueur du tracé (au lieu
+d'un array de fractions authoré à la main), signalétique **auto-placée** aux virages détectés par
+delta d'angle de tangente (au lieu d'une liste de fractions à la main), décor dispatché par thème
+(`CircuitDecor.js`) plutôt que par nom de section codé en dur.
+
+**Pourquoi pas 3 fichiers `Circuit1.js`/`Circuit2.js`/`Circuit3.js` séparés** : la géométrie de
+piste (ruban triangulé, barrières, curbs, grille de départ), la détection de virages serrés et
+l'anti-triche par checkpoints sont IDENTIQUES d'un circuit à l'autre — seules les données
+d'entrée changent. Dupliquer ce code trois fois aurait signifié tripler la surface de bug pour un
+futur correctif (ex. le piège XZ ci-dessus) sans aucun bénéfice ; le paramétrer par données rend
+aussi un 4e circuit futur trivial (un fichier de données de plus dans `tracks/`, zéro logique à
+écrire). Validé par simulation headless (`scripts/verify-tracks.mjs`, même méthode que le tracé
+karting original) plutôt qu'au visuel seul — voir CLAUDE.md.
+
+## Championnat karting : l'état cumulé vit dans `main.js`, pas dans `KartingMode`
+
+**Décision** : `ChampionshipManager.js` (séquence des 3 courses, classement à points cumulé) est
+instancié et possédé par `main.js`, jamais par une instance de `KartingMode`. `KartingMode` reçoit
+seulement un `raceContext` d'affichage (`{raceNumber, totalRaces}`) en lecture seule.
+
+**Pourquoi** : chaque mode de jeu est recréé entièrement à chaque lancement/relance (voir
+"Architecture multi-mode" plus haut) — `KartingMode` ne survit jamais à la fin d'une course. Un
+championnat est par définition un état qui doit survivre à PLUSIEURS courses (donc à plusieurs
+instances successives de `KartingMode`) : le faire porter par le mode lui-même aurait exigé soit
+de casser la règle "toujours une instance fraîche" (risque de résidu d'état documenté comme piège
+ailleurs dans ce projet), soit de faire survivre `ChampionshipManager` en dehors du cycle de vie
+du mode de toute façon — autant le placer directement là où il doit vivre. `main.js` garde donc
+`currentKartingTrackId`/`currentChampionship` au niveau du module, exactement comme il garde déjà
+`activeMode`/`pausedMode` : c'est ce qui permet à RESTART/pause de relancer la bonne course sans
+jamais toucher au classement déjà acquis.
+
 ## Système de collision : AABB maison, pas de moteur physique tiers
 
 **Décision** : implémenter un système de collision minimal dans `src/game/Collision.js` (boîtes
@@ -277,7 +324,22 @@ révélée être exactement ce qu'il fallait pour sécuriser un futur point d'en
 deux modes. Personnages, kart, décors sont des primitives Three.js assemblées en code (réutilisées
 via `InstancedMesh` pour les éléments répétés du circuit) ; les sons sont générés en WebAudio.
 Reconfirmé à l'ajout du mode karting : le kart et le décor du circuit (arbres, palmiers, rochers,
-barrières) suivent le même principe plutôt que d'importer des modèles Creative Commons.
+barrières) suivent le même principe plutôt que d'importer des modèles Creative Commons. Reconfirmé
+une seconde fois au passage à 3 circuits (immeubles à fenêtres émissives, tribunes, lampadaires,
+panneaux publicitaires, voitures garées, tunnels/ponts) malgré la tentation d'aller chercher des
+modèles low-poly CC0 pour aller plus vite : le brief produit qui a motivé cette extension
+autorisait explicitement des assets externes sous licence compatible, mais la politique du projet
+(voir CLAUDE.md, "Règles concernant les assets") reste délibérément zéro asset externe — les
+mêmes raisons (droits d'auteur, poids du dépôt, cohérence esthétique) s'appliquaient encore.
+Reconfirmé une troisième fois pour la refonte visuelle complète du karting (matériaux/lighting/
+décor/véhicules), où le brief autorisait à nouveau explicitement des assets CC0 externes
+(modèles ET textures cette fois) : plutôt que d'introduire un premier `GLTFLoader`/une première
+texture chargée depuis un fichier dans ce projet, la profondeur visuelle demandée a été obtenue en
+poussant plus loin une technique déjà présente pour le FPS (`CanvasTexture` procédurale,
+`NearestFilter`, voir `RetroTextures.js`) — cohérence stylistique garantie entre les 4 modes,
+aucune diligence de licence à faire, et le rendu "texture basse résolution PS1" recherché découle
+directement de la technique elle-même plutôt que d'un filtrage appliqué après coup sur un vrai
+fichier image.
 
 **Pourquoi** : élimine tout risque de droits d'auteur sur des assets tiers (y compris vis-à-vis de
 jeux commerciaux dont le projet s'inspire librement dans son gameplay), garde le dépôt léger, et

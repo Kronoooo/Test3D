@@ -6,11 +6,16 @@ import { getTrackProgress } from './Circuit.js';
 // pied dans les virages serrés). Chaque IA a une vitesse de pointe légèrement différente
 // pour permettre les dépassements. Pas de pathfinding : le circuit est un simple anneau
 // de points, donc suivre "le point suivant" suffit.
+// Profil par défaut si aucun n'est fourni (compatibilité) — équivaut à l'ancien comportement
+// non différencié, voir CLAUDE.md section Karting / Racers.js pour les profils réels utilisés.
+const DEFAULT_PROFILE = { topSpeedMult: 1, cornerThrottle: 0.3 };
+
 export class AIController {
-  constructor(kart, circuit, skill = 1) {
+  constructor(kart, circuit, skill = 1, profile = null) {
     this.kart = kart;
     this.circuit = circuit;
     this.skill = skill; // 0.85 - 1.15 : vitesse relative de ce concurrent
+    this.profile = profile || DEFAULT_PROFILE; // voir Racers.js — module l'accélérateur en virage
     this.lookahead = 9 + Math.random() * 4;
   }
 
@@ -30,9 +35,13 @@ export class AIController {
 
     const steer = THREE.MathUtils.clamp(steerDelta * 1.8, -1, 1);
 
-    // Ralentit dans les virages serrés (grand angle à corriger), accélère en ligne droite
+    // Ralentit dans les virages serrés (grand angle à corriger), accélère en ligne droite —
+    // interpolé entre 1 (ligne droite) et `profile.cornerThrottle` (virage le plus serré), puis
+    // plafonné par `profile.topSpeedMult` (voir Racers.js : un profil "régulier" plafonne
+    // l'accélérateur en plus de lever plus le pied, un profil "agressif" ne plafonne jamais).
     const sharpness = Math.min(1, Math.abs(steerDelta) / (Math.PI / 3));
-    const throttle = THREE.MathUtils.clamp((1 - sharpness * 0.7) * this.skill, 0.25, 1);
+    const throttleFactor = THREE.MathUtils.lerp(1, this.profile.cornerThrottle, sharpness);
+    const throttle = THREE.MathUtils.clamp(throttleFactor * this.skill, 0.25, this.profile.topSpeedMult);
 
     this.kart.setControls(throttle, steer, false);
 

@@ -200,6 +200,49 @@ export class AudioManager {
     this._tone(1320, 0.12, 'triangle', 0.1, 0.1);
   }
 
+  // Moteur continu du kart joueur, pitch/gain liés à la vitesse (voir CLAUDE.md, section
+  // Karting / Vitesse) — un seul oscillateur tenu vivant pour la durée de la course
+  // (start/update/stop), pas un son déclenché par frame comme le reste des SFX de ce fichier.
+  startEngine() {
+    const ctx = this._ensureContext();
+    if (this._engine) return;
+    const osc = ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.value = 55;
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 300;
+    const gain = ctx.createGain();
+    gain.gain.value = 0.0001;
+    osc.connect(lp).connect(gain).connect(this.sfxGainNode);
+    osc.start();
+    this._engine = { osc, gain, lp };
+  }
+
+  // `speedRatio` in [0, 1] : vitesse actuelle / vitesse max du kart joueur.
+  updateEngine(speedRatio) {
+    if (!this._engine || !this.ctx) return;
+    const r = Math.max(0, Math.min(1, speedRatio));
+    const now = this.ctx.currentTime;
+    this._engine.osc.frequency.setTargetAtTime(55 + r * 190, now, 0.06);
+    this._engine.lp.frequency.setTargetAtTime(280 + r * 900, now, 0.06);
+    this._engine.gain.gain.setTargetAtTime(0.045 + r * 0.05, now, 0.06);
+  }
+
+  stopEngine() {
+    if (!this._engine || !this.ctx) return;
+    const { osc, gain } = this._engine;
+    gain.gain.setTargetAtTime(0.0001, this.ctx.currentTime, 0.05);
+    osc.stop(this.ctx.currentTime + 0.3);
+    this._engine = null;
+  }
+
+  // Fanfare de victoire au championnat (un-shot, pas un 5e morceau MusicEngine — voir
+  // CLAUDE.md, "Portée assumée").
+  championshipWin() {
+    [523, 659, 784, 1046, 1318].forEach((f, i) => this._tone(f, 0.3, 'triangle', 0.17, i * 0.16));
+  }
+
   // --- SFX FPS ---
   pistolShot() {
     this._tone(680, 0.05, 'square', 0.14);

@@ -35,6 +35,19 @@ global.localStorage = {
 };
 const fakeDomElement = () => ({ addEventListener() {}, removeEventListener() {} });
 const fakeScene = () => ({ add() {}, remove() {} });
+// Le karting construit désormais des CanvasTexture procédurales (RetroTextures.js, voir
+// CLAUDE.md "Conventions de code" — la partie E ci-dessous construit un vrai KartingMode) : un
+// `document.createElement('canvas')` minimal, même patron que verify-tracks.mjs (contexte 2D
+// no-op via Proxy, aucun vrai rendu ici, seul l'absence d'exception compte).
+function makeFakeCanvasContext() {
+  return new Proxy({}, {
+    get(target, prop) { return prop in target ? target[prop] : () => {}; },
+    set(target, prop, value) { target[prop] = value; return true; },
+  });
+}
+global.document = {
+  createElement: (tag) => (tag === 'canvas' ? { width: 0, height: 0, getContext: () => makeFakeCanvasContext() } : {}),
+};
 
 let failures = 0;
 function check(label, cond, detail = '') {

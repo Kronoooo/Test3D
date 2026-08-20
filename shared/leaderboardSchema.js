@@ -9,10 +9,17 @@
 
 export const MAX_ENTRIES = 10;
 
-export const GAME_IDS = ['adventure', 'karting', 'superhero', 'fps'];
+// Karting a désormais 3 circuits distincts (voir CLAUDE.md, section Karting) dont les temps de
+// tour n'ont pas de sens comparés entre eux (longueurs différentes) : un id de classement par
+// circuit plutôt qu'un seul id 'karting' générique. Les anciennes entrées 'karting' restent en
+// localStorage (jamais purgées) mais ne sont plus affichées — migration silencieuse, même patron
+// que pour toute évolution de schéma dans ce fichier (voir normalizeEntry/normalizeList).
+export const GAME_IDS = ['adventure', 'karting-track1', 'karting-track2', 'karting-track3', 'superhero', 'fps'];
 export const GAME_LABELS = {
   adventure: 'AVENTURE',
-  karting: 'KARTING',
+  'karting-track1': 'KARTING — CIRCUIT 1',
+  'karting-track2': 'KARTING — CIRCUIT 2',
+  'karting-track3': 'KARTING — CIRCUIT 3',
   superhero: 'SUPER-HÉROS',
   fps: 'FPS',
 };
