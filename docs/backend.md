@@ -49,16 +49,54 @@ shared/                  # ESM pur, importé par le client (Vite) ET le serveur 
 
 server/                  # package.json isolé, jamais dans le bundle client
   app.js                    createApp({dataDir, serveClient}) — testable sans .listen()
-  index.js                  point d'entrée réel
-  routes/leaderboard.js     GET/POST /api/leaderboard/:gameId
-  routes/levels.js          GET /api/levels/superhero?seed=
+  index.js                  point d'entrée réel + petit loader server/.env (voir "Panel admin")
+  routes/leaderboard.js     GET/POST /api/leaderboard/:gameId (public, pas d'authentification)
+  routes/levels.js          GET /api/levels/superhero?seed= (public)
+  routes/admin.js           /api/admin/* — SEULES routes protégées du projet, voir "Panel admin"
   data/fileStore.js         stockage JSON par fichier, écriture atomique
   data/leaderboard.json     généré au premier POST, jamais versionné (voir .gitignore)
 
 src/net/                 # couche réseau côté client
   LeaderboardSync.js        décore LeaderboardStore, API 100% synchrone préservée
   CityClient.js             fetchCityData() avec repli local garanti
+
+admin.html, src/admin/   # panel admin — point d'entrée Vite SÉPARÉ, voir "Panel admin"
+  AdminApp.js                login + gestion des scores, n'importe jamais src/main.js
+  admin.css                   réutilise src/style.css via @import
 ```
+
+## Panel admin
+
+Outil d'opérateur séparé du jeu (voir CLAUDE.md, section "Panel admin", pour l'analyse de
+sécurité complète et les limites assumées) — atteignable à `/admin` (alias explicite dans
+`server/app.js`) ou `/admin.html`, jamais lié depuis le jeu.
+
+**Ne fonctionne QUE si ce backend tourne** ET que `ADMIN_PASSWORD` est configuré :
+
+```bash
+# développement : soit dans le shell, soit dans server/.env (jamais versionné)
+echo "ADMIN_PASSWORD=un-mot-de-passe-a-vous" > server/.env
+npm run server
+# -> ouvrir http://localhost:5173/admin.html (dev, via Vite) ou http://localhost:3001/admin (prod/origine unique)
+```
+
+Sans `ADMIN_PASSWORD` configuré, `/api/admin/login` renvoie systématiquement 503 — l'admin est
+**désactivé**, pas protégé par un mot de passe par défaut devinable (voir CLAUDE.md).
+
+Routes (toutes sous `/api/admin`, toutes sauf `/login` protégées par un jeton `Bearer` — voir
+`server/routes/admin.js`) :
+
+| Route | Méthode | Auth | Effet |
+|---|---|---|---|
+| `/login` | POST `{password}` | — | 200 `{token}` / 401 / 429 (verrouillage) / 503 (désactivé) |
+| `/logout` | POST | Bearer | invalide le jeton |
+| `/leaderboard/:gameId/:date` | DELETE | Bearer | supprime UNE entrée (`date` = clé déjà stockée) |
+| `/leaderboard/:gameId` | DELETE | Bearer | vide un jeu |
+| `/leaderboard` | DELETE | Bearer | vide TOUS les jeux |
+
+Les **lectures** (liste des scores, stats, export CSV) réutilisent l'endpoint public existant
+`GET /api/leaderboard/:gameId` — `src/admin/AdminApp.js` calcule tout côté client à partir de ce
+même GET, pas de route dédiée en plus.
 
 ## Lancer en développement
 
@@ -83,6 +121,32 @@ npm run server              # server/app.js sert dist/ en statique + les routes 
 Pas de configuration supplémentaire : `server/app.js` détecte `dist/` et sert le jeu buildé
 avec un fallback SPA pour toute route qui n'est pas `/api/*`.
 
+## Déploiement à origines séparées (client statique + backend ailleurs)
+
+Utile pour un hébergeur qui ne fait QUE du statique sans disque persistant/process long-lived
+(ex. Vercel) : le serveur Express (stockage fichier, sessions admin en mémoire, `app.listen()`)
+n'y tourne pas tel quel (voir "Panel admin" pour l'analyse détaillée) — le client (jeu + panel
+admin, tous les deux 100% statiques après `npm run build`) peut y aller, le backend va sur un
+hébergeur qui supporte un process Node persistant + un disque (Railway, Render, Fly.io, un VPS...).
+
+**Aucun changement côté serveur** : `app.use(cors())` (déjà permissif, `server/app.js`) accepte
+déjà les requêtes cross-origin — pas d'ajout d'origine à autoriser.
+
+**Côté client**, une seule variable à fixer AU BUILD (`src/net/apiBase.js`, seule source de
+vérité, réutilisée par `LeaderboardSync.js`/`CityClient.js`/`src/admin/AdminApp.js`) :
+
+```bash
+# .env.production (ou une variable d'environnement du même nom posée par la plateforme
+# d'hébergement au moment du build, ex. Vercel → Project Settings → Environment Variables) :
+VITE_API_BASE_URL=https://votre-backend.example.com   # SANS slash final
+```
+
+Sans cette variable, comportement inchangé (chemins relatifs `/api/...`, déploiement à origine
+unique ci-dessus). Avec elle, `npm run build` fige cette URL dans le bundle — Vite ne lit
+`import.meta.env.VITE_*` qu'AU BUILD, jamais au runtime (variable préfixée `VITE_`, seules
+exposées au code client par choix de sécurité de Vite) : **un build cible un seul backend**, pas
+reconfigurable après coup sans rebuild.
+
 ## Stockage
 
 Fichiers JSON simples (`server/data/*.json`), pas de base de données — cohérent avec l'échelle
@@ -100,7 +164,8 @@ Même patron que `scripts/verify-input.mjs` (voir `CLAUDE.md`, "Procédure de te
 npm run test:city     # shared/cityGenerator.js : déterminisme + rejeu du correctif
                        # "anneau piégé dans immeubles denses" (voir CLAUDE.md, Pièges connus)
 npm run test:server   # server/app.js : démarré en mémoire sur un port éphémère + dataDir
-                       # temporaire, testé via fetch natif
+                       # temporaire, testé via fetch natif — couvre aussi le champ `platform`
+                       # et l'authentification/les mutations du panel admin (voir "Panel admin")
 ```
 
 ## Limite connue

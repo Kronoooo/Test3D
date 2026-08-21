@@ -9,7 +9,10 @@ des jeux PS1/N64 (formes simples, flat shading, brouillard, ombres simples, pas 
 résolution — sauf les exceptions documentées du mode FPS et du mode Karting, voir "Vue et tir
 (FPS)" et "Système de course (karting)" plus bas) :
 
-- **Mode Aventure** : platformer 3e personne (plateformes, précipices, ennemis, collectibles).
+- **Mode Aventure** : petite campagne platformer 3e personne à 4 niveaux (JUNGLE → ÉGOUTS →
+  ESPACE → TEMPLE FINAL), un héros original façon "bandicoot cartoon" (plateformes, précipices,
+  ennemis, collectibles, checkpoints en totems de ruine), progression sauvegardée et cristaux à
+  collecter — voir "Mode Aventure (campagne)".
 - **Mode Karting** : jeu de course arcade complet façon PS1 — 3 circuits distincts (urbain,
   montagne, nocturne), mode CHAMPIONNAT à 3 courses, 8 karts par course (joueur + 7 rivaux IA à
   personnalité), voir "Système de course (karting)".
@@ -52,6 +55,7 @@ npm run test:rhythm  # vérification headless du mode Rythme (scripts/verify-rhy
 
 npm install --prefix server   # une seule fois, backend optionnel — voir "Backend optionnel"
 npm run server                 # lance le backend optionnel (http://localhost:3001)
+# ADMIN_PASSWORD=xxx npm run server   # + active le panel admin (/admin) — voir "Panel admin"
 ```
 
 ## Backend optionnel
@@ -63,6 +67,12 @@ jamais dans le bundle client). Voir `docs/backend.md` pour la vue d'ensemble com
 - **Jamais bloquant, jamais visible s'il est éteint/injoignable** : `src/net/LeaderboardSync.js`
   et `src/net/CityClient.js` ont chacun un timeout court (`AbortController`, ~2.5s) et un repli
   silencieux (aucune exception propagée, aucun message d'erreur affiché au joueur).
+- **`src/net/apiBase.js`** : URL de base de l'API, vide par défaut (chemins relatifs, même
+  origine que le client — comportement historique). Surchargeable au BUILD via
+  `VITE_API_BASE_URL` pour un déploiement à origines séparées (client statique sur un hébergeur
+  sans process persistant type Vercel, backend ailleurs) — voir `docs/backend.md`, "Déploiement
+  à origines séparées". Toujours passer par cette constante pour un nouvel appel réseau côté
+  client, jamais un chemin `/api/...` en dur.
 - **`LeaderboardStore` (`src/game/Leaderboard.js`) reste 100% synchrone** : `LeaderboardSync` la
   décore sans changer sa forme (`getTop`/`isHighScore`/`submit` synchrones) — `LeaderboardUI.js`
   n'a jamais eu besoin d'être modifié pour cette évolution, et ne doit jamais le devenir pour
@@ -141,9 +151,26 @@ src/game/                     --- briques partagées par tous les modes ("core")
   Particles.js                  petit système de particules (bursts) réutilisable — nombre réduit sur mobile
   Vegetation.js                  props de décor réutilisables (herbe, fleurs, champignons, panneaux, tonneaux, cascade, pneus)
   Leaderboard.js                 LeaderboardStore : top 10 par jeu, persistance localStorage (voir section Leaderboard)
-  Player.js, Enemies.js, Level.js, GameState.js   --- spécifiques au gameplay du mode aventure ---
+  Player.js, Enemies.js, GameState.js   --- spécifiques au gameplay du mode aventure (personnage
+                                 commun aux 4 niveaux) ---
+  Level.js, SewersLevel.js, SpaceLevel.js, TempleLevel.js   --- un fichier par niveau de la
+                                 campagne aventure (contrat de retour commun), voir "Mode Aventure
+                                 (campagne)" — les 4 niveaux sont réellement finis/jouables
+  AdventureBoss.js                boss du Temple final (FSM dormant/intro/chase/attack/charge/
+                                 staggered/dead, combat 3e personne), voir "Mode Aventure (campagne)"
+  JungleTextures.js, SewersTextures.js   --- CanvasTexture procédurales par niveau, même patron
+                                 que RetroTextures.js (karting), voir "Conventions de code"
+  AmbientMotes.js                lucioles/poussière ambiantes (aventure, Jungle uniquement) : InstancedMesh
+                                 persistant, séparé de Particles.js (bursts) — voir "Mode Aventure (campagne)"
+  AdventureSave.js               persistance de la progression de campagne aventure (localStorage,
+                                 voir "Mode Aventure (campagne)") — seule sauvegarde de tout le projet
 src/modes/                    --- un dossier par jeu ("games") ---
-  adventure/AdventureMode.js    encapsule le mode aventure (scène, boucle, transitions)
+  adventure/AdventureMode.js    encapsule le mode aventure (scène, boucle, transitions) — reçoit
+                                 `levelId`/`campaignContext`, ne connaît pas la progression elle-même
+  adventure/LevelManager.js       registre des 4 niveaux de la campagne (patron = TrackManager.js)
+  adventure/CampaignManager.js    séquence des niveaux + résumé de fin de niveau (patron =
+                                 ChampionshipManager.js) — vit dans main.js, PAS dans AdventureMode
+                                 (recréé à chaque niveau), voir "Mode Aventure (campagne)"
   karting/                      --- mode karting (3 circuits + championnat, voir section Karting) ---
     KartingMode.js                 orchestration d'UNE course (scène, 8 karts, IA, power-ups, traces de
                                     pneus, caméra dynamique, moteur audio continu, HUD state) — reçoit
@@ -242,10 +269,19 @@ shared/                     --- ESM pur, partagé entre le client et le serveur 
 public/music/                --- mp3 personnels du mode Rythme (voir "Mode Rythme"), vide par défaut ---
 public/charts/<id>/{easy,normal,hard}.json   --- charts JSON par chanson+difficulté (voir "Mode Rythme") ---
 src/net/                    --- couche réseau côté client, backend optionnel ---
+  apiBase.js                     API_BASE_URL : chemins relatifs par défaut, surchargeable au
+                                  build (`VITE_API_BASE_URL`) pour un déploiement à origines
+                                  séparées — voir docs/backend.md, seule source de vérité,
+                                  réutilisée par les 2 fichiers ci-dessous ET AdminApp.js
   LeaderboardSync.js            décore LeaderboardStore avec une synchro serveur (API restée 100% synchrone)
   CityClient.js                  fetchCityData() : ville serveur ou repli local silencieux
+admin.html, src/admin/       --- panel admin, voir "Panel admin" — POINT D'ENTRÉE VITE SÉPARÉ ---
+  AdminApp.js                    login + gestion des scores (recherche/filtres/tri/stats/CSV/reset),
+                                  n'importe jamais src/main.js ni l'inverse (voir vite.config.js)
+  admin.css                      réutilise la palette/les boutons de src/style.css via @import
 server/                     --- backend optionnel (package.json isolé), voir "Backend optionnel" et docs/backend.md ---
-  app.js, index.js, routes/, data/, middleware/
+  app.js, index.js, routes/leaderboard.js, routes/levels.js, routes/admin.js (voir "Panel admin"),
+  data/, middleware/
 ```
 
 Le niveau aventure, le circuit karting et le niveau FPS sont **codés en dur** dans
@@ -259,23 +295,35 @@ pour un prototype : voir `docs/architecture.md`.
   entités) construites/détruites par `main.js`.
 - Les matériaux Three.js utilisent toujours `flatShading: true`. Pas de texture **sauf exception
   documentée** — c'est la direction artistique de base du projet, à respecter pour tout nouvel
-  élément visuel dans l'aventure, le super-héros et le mode Rythme (dont l'ambiance "néon" vient
-  d'`emissive`/`emissiveIntensity`, pas d'une texture — voir "Mode Rythme"). Deux exceptions, toutes deux via de petits
-  `CanvasTexture` dessinés en JS et échantillonnés en `NearestFilter` (aucun fichier image, voir
-  ASSETS.md : toujours 100% généré par code, jamais un vrai asset externe) :
+  élément visuel dans le super-héros et le mode Rythme (dont l'ambiance "néon" vient
+  d'`emissive`/`emissiveIntensity`, pas d'une texture — voir "Mode Rythme"). Trois exceptions,
+  toutes via de petits `CanvasTexture` dessinés en JS et échantillonnés en `NearestFilter` (aucun
+  fichier image, voir ASSETS.md : toujours 100% généré par code, jamais un vrai asset externe) :
   - `FPSLevel.js` (`blockyTexture()`/`warningSignTexture()`/`hazardStripeTexture()`) sur les
     murs/sols/signalétique, pour le rendu "textures basse résolution" typique des FPS PS1.
   - `RetroTextures.js` (asphalte, terre, herbe, façades, tôle des barrières, roche, écorce,
     pastilles numérotées des karts), utilisé par tout le mode Karting (`Circuit.js`/
     `CircuitDecor.js`/`CircuitStructures.js`/`Kart.js`) depuis la refonte visuelle — voir
-    "Système de course (karting)". La plupart de ces textures ont une base **volontairement
-    claire/neutre**, teintée via `material.color` plutôt que la couleur finale déjà cuite dedans
-    (exception : `rockTexture()`/`barkTexture()`, qui reçoivent leur couleur directement — dans
-    ce cas le matériau garde `color: 0xffffff` pour ne pas la multiplier deux fois, piège déjà
-    rencontré en écrivant cette refonte : une base de texture sombre multipliée par une couleur
-    déjà sombre assombrit le résultat à l'excès).
-  Ne pas étendre ces exceptions à l'aventure, au super-héros ni au mode Rythme (aplats de couleur
-  unie voulus).
+    "Système de course (karting)".
+  - `JungleTextures.js` (écorce, pierre moussue, planches) et `SewersTextures.js` (métal
+    rouillé, boue toxique, grille), utilisés par le mode Aventure (`Level.js`/`Vegetation.js`
+    pour la Jungle, `SewersLevel.js` pour les Égouts) — voir "Mode Aventure (campagne)". 3e/4e
+    exceptions, ajoutées délibérément pour amener l'Aventure au même niveau d'ambition visuelle
+    que le Karting (même technique, même raisonnement) — vivent dans `src/game/` (pas
+    `src/modes/adventure/`) car les fichiers qui les consomment sont déjà dans `src/game/`
+    (`Level.js`/`Vegetation.js`/`SewersLevel.js`) : importer depuis un dossier `modes/` aurait
+    inversé la dépendance "core -> mode" établie partout ailleurs dans le projet.
+  La plupart de ces textures ont une base **volontairement claire/neutre**, teintée via
+  `material.color` plutôt que la couleur finale déjà cuite dedans (exception :
+  `rockTexture()`/`barkTexture()` de `RetroTextures.js`, les trois fonctions de
+  `JungleTextures.js`, et `toxicSludgeTexture()` de `SewersTextures.js` — celle-ci sans
+  paramètre `base` du tout, contrairement à `rustyMetalTexture(base)`/`gratePatternTexture
+  (base)` du même fichier, précisément parce que sa teinte vert-toxique doit rester fixe quel
+  que soit l'élément qui l'utilise (sol de fosse, flaque, mur du fond) — dans tous ces cas le
+  matériau garde `color: 0xffffff` pour ne pas multiplier la couleur déjà cuite deux fois,
+  piège déjà rencontré en écrivant la refonte karting : une base de texture sombre multipliée
+  par une couleur déjà sombre assombrit le résultat à l'excès).
+  Ne pas étendre ces exceptions au super-héros ni au mode Rythme (aplats de couleur unie voulus).
 - Les fonctions de mise à jour prennent `dt` (delta time en secondes) en premier paramètre.
 - Éléments répétés en grand nombre (barrières, arbres, rochers du circuit) : `THREE.InstancedMesh`,
   pas un mesh par instance — voir `Circuit.js`.
@@ -389,6 +437,554 @@ pour un prototype : voir `docs/architecture.md`.
   Disposer une texture **partagée** entre plusieurs matériaux (ex. `facadeTexture()` clonée pour
   chaque immeuble d'un circuit, voir `CircuitStructures.buildBuilding`) plusieurs fois ne pose
   aucun problème : `Texture.dispose()` est idempotent côté Three.js.
+
+## Mode Aventure (campagne)
+
+Platformer 3e personne façon petite campagne PS1, avec un héros original "bandicoot cartoon" —
+pas une copie d'un personnage/jeu existant (voir ASSETS.md) — commun aux 4 mondes traversés dans
+l'ordre : **JUNGLE → ÉGOUTS → ESPACE → TEMPLE FINAL** (`LEVEL_ORDER` dans
+`src/modes/adventure/LevelManager.js`). Refonte visuelle complète (personnage + Jungle), même
+esprit/ambition que la refonte karting (voir "Système de course (karting)") : **100%
+procédural**, aucun asset externe téléchargé (décision explicite, voir ASSETS.md) — même playbook
+(primitives Three.js assemblées + `CanvasTexture` procédurales) réutilisé pour ce mode plutôt
+qu'un nouveau pipeline d'asset/`GLTFLoader`. Les 4 niveaux sont désormais réellement finis et
+jouables — construits en deux passes : une première a posé **toute l'architecture de campagne**
+(carte, sauvegarde, verrouillage, leaderboard par niveau, chrono de campagne) et le niveau
+ÉGOUTS complet, en laissant Espace/Temple+Boss en stubs courts délibérément hors périmètre (voir
+AskUserQuestion citée plus bas) ; une seconde, déclenchée par un retour utilisateur détaillé sur
+3 problèmes concrets (lisibilité des dangers des Égouts, niveau Espace trop court, aucun accès
+réel au Temple/boss malgré les 3 cristaux), a corrigé ces 3 points en profondeur plutôt que par
+du polish cosmétique — voir "Niveau Espace"/"Niveau Temple final + Boss" plus bas pour le détail
+des corrections trouvées et de leur raisonnement.
+
+- **Architecture de campagne — patron EXACT de `ChampionshipManager.js`/`TrackManager.js`
+  (karting), voir "Système de course (karting)"** : `AdventureMode` est recréé entièrement à
+  chaque niveau (comme `KartingMode` à chaque course), donc l'état qui doit survivre au-delà
+  d'un seul niveau ne peut pas lui appartenir.
+  - `src/modes/adventure/LevelManager.js` : registre `LEVEL_ORDER` + `LEVELS` (une entrée par
+    niveau : `id`/`label`/`icon`/`build`/`theme`, plus `requiresAllCrystals`/`hasBoss`/`stub`
+    pour `temple`). `theme` (couleur/distances de brouillard, intensités ambiante/soleil) est
+    passé tel quel à `createSceneWithFog(...)` par `AdventureMode` — généralise ce qui était
+    codé en dur dans son constructeur avant cette campagne. Un niveau de plus n'est qu'une
+    entrée ici + un fichier `build...Level(scene)` de plus dans `src/game/` (même contrat de
+    retour que `buildLevel()`), aucune autre logique à dupliquer — comme un 4e circuit karting.
+  - `src/game/AdventureSave.js` : **première vraie persistance de ce mode** (`GameState.js`
+    n'a jamais rien sauvegardé — vies/gemmes/checkpoint 100% en mémoire). Clé `localStorage`
+    versionnée `retro-adventure-campaign-v1` (même convention que
+    `retro-adventure-controls-v2`/`retro-adventure-leaderboard-v1`), chargement défensif (forme
+    invalide → progression par défaut, jamais d'exception), écriture silencieuse si le stockage
+    est indisponible. Forme : `{ unlockedLevels, completedLevels, crystals, bossDefeated }`.
+    Ignore volontairement `LEVEL_ORDER` (pas d'import de `LevelManager.js`) : "quel niveau
+    débloquer ensuite" est fourni par l'appelant (`markLevelComplete(levelId, { nextLevelId,
+    hasCrystalReward })`), pas décidé ici — évite un cycle d'imports et garde cette brique de
+    stockage testable en isolation, même séparation que `LeaderboardStore` (ne connaît pas les
+    modes de jeu) vs `main.js` (calcule quel id utiliser).
+  - `src/modes/adventure/CampaignManager.js` : `recordLevelComplete(levelId, {gems, totalGems,
+    time, hasCrystalReward})` délègue directement à `AdventureSave.markLevelComplete` (résout
+    `nextLevelId` via `LevelManager.nextLevelId`) et retourne un résumé pour l'écran de fin.
+    `campaignElapsedSeconds` (depuis `Date.now()` au premier niveau lancé) alimente le
+    leaderboard Any% en option — voir plus bas. **Contrairement à `ChampionshipManager`,
+    JAMAIS persisté lui-même** : la progression (verrouillage/cristaux) doit survivre à un
+    rechargement de page (via `AdventureSave`), mais le chrono Any% de la traversée EN COURS,
+    lui, non — perdu si la page recharge, comme le championnat karting.
+  - `main.js` : `currentAdventureLevelId`/`currentCampaign` au niveau module (même rôle exact
+    que `currentKartingTrackId`/`currentChampionship`) — `restartCurrentMode()` continue
+    d'appeler `startAdventure()` sans argument et relance donc toujours le BON niveau, aucun
+    changement nécessaire dans cette fonction. `startAdventure(levelId =
+    currentAdventureLevelId, campaign = currentCampaign)` : mêmes défauts que
+    `startKarting(trackId, championship)`. **Bug trouvé en donnant des paramètres par défaut à
+    `startAdventure`** : `document.getElementById('btn-retry').addEventListener('click',
+    startAdventure)` (préexistant, jamais un problème tant que `startAdventure` ne prenait
+    aucun paramètre) passerait désormais l'`Event` du clic comme `levelId`
+    (`addEventListener` fournit toujours l'event en 1er argument) — corrigé en `() =>
+    startAdventure()`. **Règle pour toute future fonction `startXxx()` qui gagne des
+    paramètres par défaut** : vérifier tous ses sites d'appel `addEventListener(..., fnName)`
+    directs (référence de fonction nue) et les passer par une lambda, sous peine de casser
+    silencieusement le défaut sur un simple clic.
+  - **Carte de sélection** (`#screen-adventure-map`, `openAdventureMap()`/`renderAdventureMap()`
+    dans `main.js`) : `btn-mode-adventure` ouvre désormais cette carte plutôt que de lancer
+    `startAdventure()` directement (même changement que `btn-mode-karting` → sous-menu
+    COURSE RAPIDE/CHAMPIONNAT). Une carte par niveau de `LEVEL_ORDER`, état lu depuis
+    `AdventureSave.loadProgress()` à CHAQUE ouverture (jamais mis en cache) : ✓ terminé /
+    cliquable / 🔒 verrouillé. Cliquer un niveau débloqué crée implicitement une
+    `CampaignManager` si aucune n'est déjà active (`currentCampaign || (currentCampaign = new
+    CampaignManager())`) — même logique que le clic CHAMPIONNAT en karting.
+  - **Déverrouillage à DEUX règles différentes selon le niveau, assumé** (tension explicite
+    du brief produit — progression séquentielle §1 vs déblocage par cristaux §9 — résolue en
+    implémentant les deux) : Jungle→Égouts→Espace se débloquent en séquence sur simple
+    complétion (`progress.unlockedLevels.includes(levelId)`) ; **Temple, lui, ne dépend PAS de
+    `unlockedLevels`** mais de `progress.crystals.length >= 3` (`LEVELS.temple.
+    requiresAllCrystals`) — un joueur qui a fini Espace sans les 3 cristaux voit Temple encore
+    verrouillé, avec le compte exact affiché (`🔒 Nécessite les 3 cristaux (${n}/3)`). Vérifié
+    visuellement (capture d'écran, pas seulement lu dans le code) avec une progression injectée
+    à 1 cristal/3.
+  - **Rejouabilité** : relancer un niveau déjà terminé depuis la carte fonctionne à l'identique
+    (idempotent — `markLevelComplete` ne duplique/régresse rien) et soumet toujours un score au
+    bon id de leaderboard (`adventure-${levelId}`, voir "Score et leaderboard arcade").
+
+- **Personnage** (`src/game/Player.js`, `buildCharacterMesh()`) : silhouette bandicoot cartoon
+  exagérée (grosse tête, corps court) plutôt que l'ancien humanoïde générique — crâne
+  (icosahèdre subdivisé, pas un simple cube), museau + nez, grandes oreilles, sourcils
+  (animables), touffe de poils dynamique (pas une "coiffure"), queue (chaîne de segments
+  imbriqués, absente du brief initial mais ajoutée délibérément — signal de silhouette animale
+  le plus fort et le moins cher), gilet vert d'explorateur, chaussures bicolores. Palette
+  **originale**, délibérément différente de toute franchise existante (fourrure cuivrée + gilet
+  vert plutôt que fourrure rousse + torse nu).
+  - **Hiérarchie corrigée** : dans l'ancienne version, `leftHand`/`rightHand` et
+    `leftShoe`/`rightShoe` étaient des FRÈRES de `leftArm`/`rightArm`/`leftLeg`/`rightLeg` (pas
+    leurs enfants) — donc faire tourner un bras ne bougeait PAS la main. La reconstruction
+    imbrique correctement main→bras et chaussure→jambe (positions exprimées dans l'espace LOCAL
+    du parent) : un membre qui tourne entraîne désormais réellement tout ce qu'il porte.
+  - Collision/gameplay totalement DÉCOUPLÉS du mesh (confirmé avant de reconstruire le
+    personnage) : `PLAYER_RADIUS` (0.45) n'est en fait jamais lu ailleurs dans le code
+    (mort/inutilisée), `Enemies.js` utilise son propre littéral `0.4`, `AdventureMode.js` son
+    propre littéral `0.5` pour gemmes/checkpoints/zone de fin — trois rayons différents et
+    indépendants de la géométrie visuelle. Reconstruire le personnage ne touche donc à AUCUNE
+    mécanique de jeu (`update(dt, input, cameraYaw, platforms)` inchangé pour tout ce qui est
+    position/vitesse/collision — seuls les `this.parts.*` lus pour l'animation ont changé).
+- **Animations** : toujours procédurales par frame (rotation/position/scale des parts à la
+  main), **aucun squelette/`AnimationMixer`** — cohérent avec le reste du projet (aucun mode n'en
+  utilise, voir `.claude/skills/threejs/SKILL.md`).
+  - **Attaque** : structure à 4 phases déjà en place (anticipation/frappe/extension/récupération)
+    conservée telle quelle — amélioration (easing `easeOutQuad`/`easeOutBack` au lieu de lerps
+    linéaires, queue qui se redresse, sourcils froncés) plutôt qu'une refonte. Le mécanisme reste
+    une rotation de 360°+ du corps ENTIER (`mesh.rotation.y`), pas un membre isolé.
+  - **Marche/course** : inclinaison avant du corps (`mesh.rotation.x`) proportionnelle à la
+    vitesse RÉELLE (`horizSpeed / RUN_SPEED`), pas un angle fixe — synchronisée par construction
+    avec `WALK_SPEED`/`RUN_SPEED`. Amplitude/fréquence de balancement des membres plus marquées
+    en course qu'en marche.
+  - **Saut vs Chute**, désormais distingués (avant : une seule pose aérienne pour les deux) : le
+    signe de `velocity.y` pilote des poses différentes (bras levés en montée, écartés en chute).
+  - **Land (nouveau)** : squash-and-stretch bref (`_landSquash`, `mesh.scale`) déclenché sur la
+    transition `onGround: false→true` — même transition que celle déjà utilisée par
+    `AdventureMode.js` pour son burst de poussière, aucun nouveau point de détection.
+  - **Hit (nouveau) — résolu SANS changer le gameplay** : un contact ennemi tuait déjà
+    instantanément (`AdventureMode._killPlayer`), sans état "touché mais vivant" — ajouter un
+    vrai système de dégâts/invulnérabilité aurait changé cette règle. À la place : `Player.die
+    (reason)` (remplace une écriture directe de `isDead = true`) mémorise la raison
+    (`'enemy'`/`'fall'`) et joue un bref flinch (recul + secousse, `_flinchTimer`,
+    `FLINCH_DURATION` = 0.18s) EN TOUT DÉBUT de la séquence de mort déjà existante, uniquement si
+    `reason === 'enemy'` (jamais pour une chute dans le vide, qui n'a rien à "esquiver") — lit
+    comme "touché → tombe" sans ajouter le moindre état de jeu, la règle "un contact = mort"
+    reste strictement identique.
+- **Niveau Jungle** (`src/game/Level.js`/`Vegetation.js`/`JungleTextures.js`) :
+  - **Reskin du niveau EXISTANT, jamais un relayout** : les 19 `addPlatform` (positions/tailles/
+    collisions) sont restées **strictement identiques** — seuls les matériaux/textures et le
+    décor autour ont changé (plateformes pierre → pierre moussue de ruine, pont bois → planches,
+    checkpoints (cônes) → totems de pierre moussue avec pierre-gemme émissive au sommet
+    (`buildCheckpointTotem`, réutilise `addRuinPillar`), monument de fin → cœur de temple à 3
+    colonnes). Garantit un gameplay strictement inchangé (checklist "Procédure de test" #4
+    rejouable à l'identique) tout en couvrant visuellement une bonne partie de la demande
+    "temples/ruines" sans le risque d'un relayout complet.
+  - **`JungleTextures.js`** (voir "Conventions de code", 3e exception à la règle "aplats de
+    couleur") : `barkTexture`/`mossyStoneTexture`/`plankTexture`, même patron que
+    `RetroTextures.js` (base colorée directement, `color: 0xffffff` sur le matériau pour ne pas
+    la multiplier deux fois). Un seul jeu de textures construit UNE fois en tête de
+    `buildLevel()` et réutilisé par tous les éléments d'un même type (pas régénéré par instance).
+  - **`Vegetation.js` étendu** (nouvelles fonctions : `scatterFerns`, `addPalmTree`,
+    `addJungleTree`, `addLiana`, `addFallenLog`, `addRuinPillar` — voir le fichier) : même
+    patron que l'existant (`InstancedMesh` pour le répété en masse, mesh individuel sinon), mais
+    ces nouvelles fonctions acceptent un `material` déjà construit (pas une couleur brute) pour
+    que les textures procédurales, coûteuses à regénérer, soient partagées entre tous les
+    exemplaires d'un prop plutôt que reconstruites à chaque appel — contrairement aux fonctions
+    préexistantes (`scatterGrass`/`scatterFlowers`/...), dont la signature à base de couleur
+    reste inchangée car déjà utilisée par Karting/Super-héros (voir plus bas).
+  - **Profondeur en 3 plans** : premier plan (herbe/fougères/fleurs, dispersion densifiée),
+    plan moyen (plateformes/arbres/rochers/ruines, existant + nouvelles variantes), arrière-plan
+    (`buildJungleBackdrop`, anneau de petites collines lointaines).
+  - **Piège trouvé EN ÉCRIVANT ce fichier** (vérifié par capture d'écran en jeu, PAS par calcul
+    seul — voir méthode Playwright déjà établie pour ce projet, `.claude/skills/testing/`) :
+    un premier rayon d'arrière-plan (82) semblait largement au-delà de la demi-diagonale du
+    niveau (~50 unités) mais s'est révélé insuffisant à l'écran — la marge utile n'est pas
+    "rayon moins demi-diagonale > 0", il faut que cette marge dépasse confortablement `fogFar`
+    lui-même. Corrigé sur deux leviers (rayon relevé à 115 ET collines individuellement bien
+    plus petites, rayon 4-8 contre 9-17 — voir le commentaire de `buildJungleBackdrop` dans
+    `Level.js` pour le détail chiffré) — même famille de piège que celui déjà documenté pour le
+    karting (voir "Système de course (karting)"), mais qui ne s'est PAS révélé par le même calcul
+    a priori, seulement par la vérification visuelle réelle. **Règle** : pour tout futur
+    ajustement de rayon d'arrière-plan (quel que soit le mode), revalider par capture d'écran à
+    plusieurs endroits du niveau, pas seulement par le calcul, même quand le calcul "semble"
+    suffisant.
+  - Éclairage/brouillard retenus vers une brume verte de jungle (`createSceneWithFog(0x9ecf8a,
+    14, 54, { sunIntensity: 1.0 })` dans `AdventureMode.js`, contre `0x6ec6ff, 18, 55` à
+    l'origine) — `fogFar` doit rester cohérent avec le rayon de `buildJungleBackdrop` (voir
+    piège ci-dessus), ne pas le modifier sans revalider les deux ensemble.
+- **Niveau Égouts** (`src/game/SewersLevel.js`/`SewersTextures.js`) : construit en entier cette
+  passe, même méthode de vérification que la Jungle (Playwright temporaire, `--no-save`,
+  vérification visuelle réelle des nouvelles mécaniques — pas seulement une relecture de code).
+  - **Contrat de retour identique à `buildLevel()`** (`{platforms, collectibles, checkpoints,
+    movingPlatforms, fallingPlatforms, enemySpawns, hazards, gates, crystal, startPosition,
+    endZone, totalGems}`) — première fois que `hazards`/`gates` sont réellement peuplés (vides
+    en Jungle). `TrackManager`-style : aucune logique propre à ce niveau ne fuit vers
+    `AdventureMode.js`/`Level.js`, tout vit dans ce fichier + les deux contrats génériques
+    ci-dessous.
+  - **Palette** : `SewersTextures.js` (métal rouillé, boue toxique, grille — même patron
+    `CanvasTexture`+`NearestFilter` que `JungleTextures.js`/`RetroTextures.js`) sur un thème
+    sombre/industriel avec touches toxiques vert-fluo en `emissive`, pour rester "cartoon"
+    plutôt que photoréaliste-glauque (voir `LEVELS.sewers.theme` dans `LevelManager.js`).
+  - **`wall: true` — première utilisation réelle de ce champ dans les niveaux Aventure**
+    (capacité dormante de `Collision.js`/`isWallBlocked`, jamais exploitée par la Jungle) :
+    les tunnels des Égouts posent deux murs latéraux (`addPlatform(..., { wall: true })`) qui
+    bloquent le déplacement horizontal sans bloquer la chute — premier vrai couloir muré du
+    mode, vérifié à l'écran (corridor lisible, pas de traversée fantôme).
+  - **Contrat générique `hazards`, ajouté à `updateLevelAnimations` (`Level.js`), valable pour
+    TOUS les niveaux, pas seulement les Égouts** : un hazard expose optionnellement
+    `isActive(elapsed)` (sinon toujours actif), `getPosition(elapsed)` (sinon sa position fixe
+    `{x,y,z}`), `update(elapsed)` (effet visuel, ex. rotation) — lu génériquement par
+    `AdventureMode.update()` (test `circleOverlap` + tolérance verticale `yTolerance`, mort
+    immédiate au contact via `_killPlayer('hazard')`, message "Zone dangereuse !"), avec un
+    signal de bulles de particules périodique **indépendant de la présence du joueur** (même
+    raisonnement que les bulles du sol toxique FPS, voir "Vue et tir (FPS)" — un danger doit se
+    voir de loin). Trois `kind` utilisés (valeur lue seulement pour le debug/lisibilité, le
+    comportement vient des callbacks, pas d'un `switch` sur `kind`) :
+    - `'rotating'` : obstacle en rotation continue autour d'un pivot (`getPosition` recalcule
+      x/z sur un cercle, `update` fait tourner le mesh) — le joueur doit synchroniser son
+      passage.
+    - `'steam'` : jet temporisé, `isActive` fenêtré dans le temps, `windup(elapsed)` monte de 0
+      à 1 juste avant la fenêtre active — réellement LU par `AdventureMode.js` depuis la passe
+      de lisibilité (voir "Pièges connus" : ce hook existait déjà mais n'était jamais consulté).
+    - `'toxic'` : zone au sol toujours active (fosse de précipice OU flaque sur une plateforme
+      large — 2 usages du même `kind`, voir le commentaire dans `SewersLevel.js`).
+  - **Contrat générique `gates`, même fichier/même fonction partagée** : un gate expose
+    `triggerPosition`/`triggerRadius` (zone qui déclenche l'ouverture au contact), `gateEntry`
+    (la plateforme-porte, retirée de la collision via `solid = false` puis animée en
+    enfoncement), et des callbacks optionnels `onOpen()`/`onUpdate(dt)` — c'est CE canal, pas
+    une connaissance de matériaux/noms spécifiques aux Égouts dans le code générique, qui
+    permet à la vanne de changer de matériau (`valveOn`) et de tourner en continu une fois
+    ouverte, sans que `Level.js` sache quoi que ce soit sur les vannes. **Erreur de conception
+    faite puis corrigée pendant cette passe** : une première version écrivait une fonction
+    d'animation dupliquée (`updateSewersLevelAnimations`) directement dans `SewersLevel.js` —
+    cassait la garantie "`AdventureMode` appelle UNE seule fonction générique quel que soit le
+    niveau" tenue depuis la Jungle. Corrigé avant tout test en déplaçant la logique
+    hazards/gates dans la fonction partagée de `Level.js`, avec les callbacks `onOpen`/
+    `onUpdate` ci-dessus comme seul point d'extension par niveau.
+  - **Nouveaux ennemis, ZÉRO nouvelle classe de comportement** (même idée que `Kart.js`
+    `variant: 'aggressive'/'balanced'/'steady'`) : `buildEnemyMesh(color, {spikes, emissive,
+    variant})` (`Enemies.js`) gagne 2 silhouettes (`'rat'` bas/allongé + oreilles coniques +
+    queue cylindrique, `'robot'` anguleux + casque + antenne), branchées via `spawn.variant`
+    sur les classes `PatrolEnemy`/`ChaserEnemy` **existantes** — `spawn.variant` absent retombe
+    sur `'vine'`/`'wisp'` (silhouette jungle historique inchangée, non-régression garantie par
+    construction plutôt que par test).
+  - **Tracé** (z croissant en profondeur, `z:0` au départ) : départ (métal + tuyaux + panneau)
+    → tunnel muré → fosse toxique en précipice (`sludgePit`, plateformes à sauter, panneau
+    d'avertissement AVANT le bord) → obstacle rotatif → vanne/porte → checkpoint 1 (près d'un
+    jet de vapeur) → plateforme mobile/qui s'effondre (RÉUTILISE le système `movingPlatforms`/
+    `fallingPlatforms` de `Level.js`, aucun nouveau système) → arène à 2 ennemis (rat + robot)
+    + chemin secret (gemme rare) → flaque toxique sur plateforme large → checkpoint 2 →
+    plateforme bonus verticale (gemme rare) + robot → zone de fin avec cristal. Mécaniques
+    introduites progressivement (une nouveauté à la fois), pas toutes en même temps.
+  - **Passe de lisibilité des hazards (correction, pas juste du polish visuel)** : demande
+    utilisateur explicite après un premier retour terrain ("les dangers ne sont pas assez
+    lisibles") — 4 corrections FONCTIONNELLES trouvées en auditant `AdventureMode.js`/
+    `SewersLevel.js`, pas seulement des ajouts de décor :
+    - **Couleur de particule identique pour tous les hazards, corrigée** : avant cette passe,
+      `AdventureMode.js` émettait des bulles **vert toxique codées en dur** pour n'importe quel
+      `kind` — un obstacle rotatif (mécanique, pas toxique) ou un jet de vapeur (blanc/gris)
+      "glowaient" donc vert comme la boue, un vrai mensonge visuel plutôt qu'un simple manque de
+      variété. `HAZARD_COLORS` (`AdventureMode.js`) mappe désormais `kind -> couleur` (`toxic`
+      vert, `steam` blanc-bleuté, `rotating` rouge-orangé, `laser`/`electric` réservés à Espace).
+    - **`windup()` défini mais jamais lu, corrigé** : le hook de télégraphie progressive
+      (`isActive`/`windup` sur un hazard) existait déjà dans `SewersLevel.js` mais
+      `AdventureMode.js` ne l'appelait nulle part — la "montée en intensité avant la fenêtre
+      active" documentée n'était donc qu'un binaire actif/inactif en pratique. La boucle hazards
+      lit maintenant `windup(elapsed)` pour faire varier fréquence/nombre/vitesse des particules
+      en continu, pas seulement au moment où le danger devient réellement actif.
+    - **Hitbox de l'obstacle rotatif plus large que le bras visible, corrigée** : le bras
+      (`BoxGeometry` longueur 3.4, donc chaque extrémité à 1.7 du pivot) avait une zone létale
+      suivie (`getPosition`, rayon 1.55 ± 0.5 → 1.05-2.05) qui débordait de 0.35u au-delà du bout
+      visible du bras — un joueur pouvait être touché par une hitbox invisible. Resserré à
+      1.3 ± 0.4 (0.9-1.7, exactement la portée du bras) + un anneau peint au sol
+      (`RingGeometry`, rayon 0.9-1.7) qui matérialise la zone balayée même quand le bras n'y est
+      pas au moment précis où on regarde, + 2 `PointLight` clignotantes aux extrémités.
+    - **Source de la vapeur invisible, corrigée** : seuls un panneau + des particules
+      signalaient le jet — aucun objet ("ceci va cracher de la vapeur") n'existait. Une buse
+      (grille au sol + tuyau court) posée à la position exacte du hazard, avec sa PROPRE
+      `PointLight` (quasi éteinte au repos, monte avec le windup, flash pendant la fenêtre
+      active) rend la source identifiable même avant que les particules ne soient visibles.
+    - **Fosse toxique totalement silencieuse, corrigée** : la grande fosse (`sludgePit`) tue déjà
+      via la chute générique (`FALL_DEATH_Y`, largement sous son fond) mais n'émettait AUCUN
+      signal — seul le panneau statique existait. Nouveau flag générique `hazard.visualOnly`
+      (lu par `AdventureMode.js`) : le hazard émet son burst de particules périodique comme
+      n'importe quel autre mais ne tue JAMAIS par overlap (le vrai mécanisme de mort reste la
+      chute) — la fosse a maintenant son rappel de danger visible de loin, sans dupliquer la
+      règle de mort. Boue toxique (fosse ET flaque, même matériau `MATS.sludgeFloor` partagé)
+      pulse désormais aussi son `emissiveIntensity` (`hazard.update(elapsed)`) au lieu d'un aplat
+      statique.
+    - **Checkpoint 1 trop proche du hazard vapeur, corrigée (bug le plus sévère des deux
+      passes de lisibilité, trouvé sur un retour utilisateur suivant)** : le marqueur
+      (`position`, donc aussi le point de RESPAWN — `GameState.checkpointPosition` en est une
+      copie directe) était à `(0,-43)`, à seulement ~1.3u du centre du hazard vapeur
+      `(0.8,-44)` — un joueur qui mourait n'importe où après ce checkpoint respawnait donc à
+      quelques dizièmes de mètre de la zone dangereuse, avec un risque réel de se faire
+      retoucher avant d'avoir pu réagir (boucle "respawn → mort → respawn au même endroit").
+      Reculé à `(0,-40.5)` (avant du même plateau, juste après la porte/vanne), ~3.6u du
+      hazard — vérifié après coup EN JEU (pas seulement par calcul) : le checkpoint se
+      déclenche désormais sans jamais afficher le message de mort par hazard juste après (voir
+      "Procédure de test"). **Règle pour tout futur placement de checkpoint** : ne jamais
+      positionner un point de respawn à portée (même de justesse) d'un hazard actif ou
+      potentiellement actif au moment du respawn — le respawn doit toujours laisser un vrai
+      temps de réaction, mesuré en mètres de marge réelle, pas juste "techniquement hors du
+      rayon de collision".
+  - **Vérifié visuellement** (Playwright temporaire) : thème sombre/industriel bien distinct de
+    la Jungle, textures rouillée/grille lisibles (pas d'aplat), corridor muré traversable sans
+    collision fantôme, panneau d'avertissement visible avant la fosse, message "Zone
+    dangereuse !" au contact d'un hazard, personnage cohérent avec la Jungle, HUD cristal dans
+    le bon état. Aucun bug réel trouvé dans le niveau lui-même pendant CETTE construction
+    initiale — les seules morts observées en testant (script Playwright, timing de saut
+    approximatif contre un vrai gap de ~4m) reproduisent le même faux-positif "script mal timé,
+    pas un bug de niveau" déjà rencontré pendant la vérification Jungle (voir "Pièges connus").
+    La passe de lisibilité SUIVANTE (ci-dessus), elle, a bien trouvé 4 vrais bugs fonctionnels
+    (couleur de hazard codée en dur, `windup()` jamais lu, hitbox de l'obstacle rotatif trop
+    grande, fosse toxique sans aucun signal) — deux audits différents, deux résultats différents,
+    ne pas conclure "ce fichier est déjà propre" d'un seul passage.
+- **Cristaux + indicateur HUD** : collectible dédié, séparé des gemmes (`GameState.hasCrystal`,
+  jamais compté dans `gems`/`totalGems`) — `makeCrystal(scene, x, y, z, color)` (exporté par
+  `Level.js`, réutilisé tel quel par `SewersLevel.js`) : octaèdre subdivisé, `PointLight`
+  dédiée, `emissiveIntensity` marquée, léger effet de particules à la récupération
+  (`circleOverlap`, tolérance verticale, même patron que gemmes/checkpoints). `HUD.js` affiche
+  `🔷 CRISTAL` (icône différente de `💎` déjà pris par le compteur de gemmes, pour éviter toute
+  ambiguïté à l'écran) en deux classes CSS (`hud-crystal-off` grisé / `hud-crystal-on`
+  émissif) — un cristal ramassé alimente `CampaignManager.recordLevelComplete(...,
+  {hasCrystalReward: true})` à la fin du niveau, PAS au moment du ramassage (cohérent avec
+  "cristal = résultat du niveau", comme le nombre de gemmes).
+  - **Placement : repositionné au MILIEU de chaque niveau (Jungle/Égouts/Espace), suite à un
+    retour utilisateur explicite** — les 3 cristaux étaient initialement posés sur/juste avant
+    la zone de fin de leur niveau (un choix de commodité de la passe initiale, pas un design
+    voulu) : un joueur pouvait terminer un niveau sans avoir eu l'impression de l'avoir
+    "cherché", et le cristal, nécessaire pour débloquer le Temple, se lisait comme un simple
+    bonus de fin plutôt qu'un vrai objectif de niveau. Chaque niveau gagne désormais un petit
+    détour dédié (2 plateformes AJOUTÉES, jamais un déplacement des plateformes existantes —
+    voir CLAUDE.md, "ne pas dégrader ce qui fonctionne déjà") : Jungle ~z=-53 (juste après la
+    plateforme mobile), Égouts ~z=-61 (idem), Espace ~z=-38 (juste après le checkpoint 1) —
+    dans les trois cas un détour COURT (2 sauts faciles, 0.65-1.5m d'écart, largement sous les
+    écarts déjà exigés ailleurs dans ces mêmes niveaux), visible dès l'arrivée sur la
+    plateforme d'où il part, JAMAIS un chemin "secret" (contrairement au passage caché qui
+    garde sa gemme rare cachée dans les Égouts/la Jungle — un cristal doit être vu et
+    compris par un joueur normal, pas découvert par hasard). Retour vers le chemin principal
+    par le même trajet (backtrack), pas de mécanique de retour dédiée.
+  - **Vérifié par simulation physique headless RÉELLE, pas seulement par calcul de distance**
+    (voir "Vérification de traversabilité" du niveau Espace plus haut pour l'audit géométrique
+    complémentaire) : un script jetable pilote un VRAI `Player`/`ThirdPersonCamera` (les mêmes
+    classes que le jeu, aucun raccourci de test) vers le détour via un suivi de points de
+    passage — calcule chaque frame le `moveX`/`moveY` camera-relatif qui dirige vers le
+    waypoint courant en espace MONDE (voir le commentaire du script pour la formule), saute
+    seulement quand `findGroundY` détecte que le sol disparaît devant (pas un saut aveugle
+    périodique — un saut à pleine puissance déclenché n'importe où survole/loupe
+    systématiquement les petites plateformes de connexion de ces niveaux). Les 3 détours
+    (Jungle/Égouts/Espace) collectent bien leur cristal puis reviennent au chemin principal,
+    sans jamais tomber. **Piège rencontré en écrivant CE script de diagnostic (pas un bug du
+    jeu)** : ne pas appeler `updateLevelAnimations()` à chaque frame simulée gèle les
+    plateformes mobiles à leur position de départ — le script "voyait" alors un sol qui ne
+    bougeait jamais, menant à une chute qui n'aurait pas eu lieu en jeu réel ; et faire avancer
+    le point de passage suivant dès qu'il est proche en XZ, MÊME en l'air, redirige le joueur
+    latéralement en pleine trajectoire de saut (un joueur réel ne "décide" sa direction
+    suivante qu'une fois les pieds au sol) — corrigé en n'avançant le waypoint que si
+    `player.onGround`. **Règle pour tout futur script de ce genre** : reproduire fidèlement
+    CES DEUX comportements (animation du niveau appelée à chaque frame, décision de direction
+    seulement au sol), sous peine de faux échecs qui ressemblent à un bug de niveau alors que
+    le script lui-même est en cause — même famille de piège que les scripts Playwright à
+    touches figées déjà documentés (voir "Pièges connus"), en pire : ici le symptôme (chute)
+    est identique à un vrai bug de level design, donc plus trompeur.
+- **Leaderboard par niveau** : id `adventure-${levelId}` (`adventure-jungle`/`adventure-sewers`/
+  `adventure-space`/`adventure-temple`), calculé par `main.js` comme `karting-${trackId}` — pas
+  une table statique `APP_STATE_TO_GAME_ID` comme les modes à un seul id (voir "Score et
+  leaderboard arcade"). `adventure-any` (Any%, optionnel dans la demande d'origine) : soumis
+  uniquement quand `CampaignManager.isComplete` devient vrai, score dérivé du chrono cumulé de
+  campagne (`computeAdventureAnyScore`, même formule simple `100000/(temps+1)` que les autres
+  scores calculés côté `main.js`). Migration silencieuse identique au précédent karting :
+  l'ancien id plat `'adventure'` reste orphelin en `localStorage`, plus jamais lu/écrit.
+- **Lucioles ambiantes** (`src/game/AmbientMotes.js`) : système **séparé** de
+  `Particles.js`/`ParticleSystem` — celui-ci est pensé pour des bursts (spawn/despawn avec durée
+  de vie), alors qu'ici il faut un nombre FIXE d'instances qui dérivent en continu tant que le
+  mode tourne (un seul `InstancedMesh` mis à jour en place, jamais recréé). Placé en petits
+  groupes autour d'un sous-ensemble de `grassSpots` (voir `level.moteSpots`, retourné par
+  `buildLevel`) plutôt qu'uniformément sur tout le niveau. Son propre `update(dt)`/`dispose()`,
+  câblés dans `AdventureMode.update()`/`dispose()` à côté de `this.particles` — comme
+  `ParticleSystem`/`PowerUpSystem`, `dispose()` doit disposer ses propres geometry/material
+  puisqu'il détache lui-même son mesh de la scène (voir "Points importants Three.js").
+  Spécifique à la Jungle : `SewersLevel.js` retourne `moteSpots: []` (tableau vide, pas absent)
+  — `new AmbientMotes(scene, [])` construit sans effet plutôt que de planter, donc AUCUNE garde
+  `if (levelId === 'jungle')` n'est nécessaire dans `AdventureMode.js` pour ce système ; un
+  niveau futur qui veut des lucioles n'a qu'à peupler son propre `moteSpots`.
+- **Ennemis** (`src/game/Enemies.js`) : passe visuelle LÉGÈRE dans la Jungle (dernière priorité
+  de ce chantier, comme demandé) — corps icosahédrique low-poly conservé, patrouilleur habillé
+  de quelques pointes ("gousse épineuse de vigne", `buildEnemyMesh(..., { spikes: true })`),
+  poursuiveur rendu émissif ("esprit/wisp de jungle", `{ emissive: ... }`). Comportement
+  (patrol/chase) strictement inchangé — voir "Niveau Égouts" plus haut pour les 2 silhouettes
+  ajoutées ensuite (`'rat'`/`'robot'`) sur ces mêmes classes de comportement.
+- **Hors périmètre de la refonte Jungle** (décision assumée à l'époque) : relayout complet du
+  niveau (le reskin en place couvre déjà "temples/ruines" visuellement sans ce risque) et
+  ambiance sonore jungle (oiseaux/insectes/eau en WebAudio) — faisable avec `AudioManager.js`
+  existant si demandé plus tard.
+- **Niveau Espace** (`src/game/SpaceLevel.js`) : construit en entier dans une passe de
+  correction ultérieure (le niveau initial — 3 plateformes en ligne droite — se terminait en
+  ~2 secondes, retour utilisateur explicite : "beaucoup trop court"). Reconstruit en 7 zones
+  avec une vraie progression ENTRÉE → APPRENTISSAGE → COMBINAISON → DIFFICULTÉ → SORTIE (même
+  philosophie que le Tracé des Égouts, une nouveauté à la fois) plutôt qu'un simple
+  rallongement de la distance (explicitement évité — voir "Règle" plus bas) :
+  1. **Entrée de la station** : premiers sauts simples, décor de coursive (panneaux latéraux).
+  2. **Plateformes et obstacles** : 1re plateforme mobile, 1er ennemi (`'drone'`, patrouille),
+     1re plateforme qui s'effondre, checkpoint 1.
+  3. **Lasers/dangers** : 2 hazards `kind: 'laser'` dans un couloir muré (garantit que le joueur
+     passe bien par le point médian du faisceau, voir `addLaser` dans `SpaceLevel.js`), chemin
+     secret (gemme rare), 1 ennemi `'sentinel'` (poursuiveur).
+  4. **Section verticale, gravité réduite** : voir `gravityZones` ci-dessous — 4 plateformes en
+     spirale ascendante (12u de dénivelé), checkpoint 2 au sommet.
+  5. **Zone technique** : redescend, console/interrupteur (réutilise le contrat `gates` des
+     Égouts, re-skinné en pupitre sci-fi plutôt qu'une vanne), 1 hazard `kind: 'electric'`
+     (patch au sol, toujours actif — pas de fenêtre temporisée contrairement au laser/à la
+     vapeur), 1 drone gardant l'accès.
+  6. **Section finale** : combine ce qui a été enseigné séparément (2 lasers + plateforme
+     mobile + sentinelle), checkpoint 3.
+  7. **Sortie** : plateforme de fin, cristal.
+  - **`gravityZones` (nouveau contrat générique, valable pour TOUS les niveaux, `[]` sur les 3
+    autres)** : `{x, z, radius, scale}`, test XZ circulaire (même patron que hazards/
+    checkpoints), lu par `AdventureMode.update()` — la première zone dont le joueur est dans le
+    rayon fixe `gravityScale` (1 par défaut, une seule zone active à la fois, pas de cumul).
+    `Player.update(dt, input, cameraYaw, platforms, gravityScale = 1)` gagne un 5e paramètre
+    optionnel qui multiplie **`GRAVITY` seul, jamais `JUMP_FORCE`** — un saut sous gravité
+    réduite monte donc plus haut ET dure plus longtemps avec la MÊME impulsion de départ (vrai
+    en physique réelle aussi), sans toucher la sensation de saut des 3 autres niveaux (défaut 1
+    partout ailleurs, zéro changement de comportement). Zone matérialisée visuellement
+    (cylindre translucide + halo lumineux, `addGravityZoneVisual`) — jamais une mécanique
+    invisible. Vérifiée par audit géométrique headless (voir plus bas) : à `scale: 0.42`, la
+    section verticale a un dénivelé/écart largement au-delà de ce qu'une gravité normale
+    permettrait, prouvant que la zone est réellement NÉCESSAIRE au level design, pas cosmétique.
+  - **Hazards `'laser'`/`'electric'`** : mêmes contrats génériques `isActive`/`getPosition`/
+    `windup`/`update` que les Égouts (voir plus haut) — `kind` reste une étiquette de
+    couleur/debug pour `HAZARD_COLORS`, AUCUNE logique dédiée dans le code générique. Le laser a
+    des émetteurs fixes TOUJOURS visibles aux deux bouts (source jamais invisible, même principe
+    que la buse de vapeur des Égouts) et un faisceau qui s'épaissit/s'illumine avec le windup
+    puis la fenêtre active. Le patch électrique a un crépitement de lumière irrégulier
+    (`Math.random() < 0.15`) plutôt qu'un pulse lisse, pour une lecture "électrique" instinctive.
+  - **Ennemis `'drone'`/`'sentinel'`** (`Enemies.js`, même patron ZÉRO nouvelle classe de
+    comportement que `'rat'`/`'robot'`) : `'drone'` = sphère aplatie + anneau incliné + 3
+    propulseurs (silhouette clairement aérienne), `'sentinel'` = corps conique haut + un seul
+    œil central proéminent (silhouette "gardien", pas une paire d'yeux comme les autres
+    variantes) — branchés sur `PatrolEnemy`/`ChaserEnemy` existantes via `spawn.variant`.
+  - **Vérification de traversabilité — audit géométrique headless plutôt qu'un script
+    Playwright de plus** : un script jetable (voir CLAUDE.md, méthode déjà établie) important
+    directement `buildSpaceLevel()` (scène factice, juste `.add()` no-op) a calculé, pour
+    CHAQUE plateforme, la distance XZ bord-à-bord et le dénivelé vers chaque autre plateforme,
+    et vérifié qu'il existe un voisin "à portée de saut" compte tenu de l'enveloppe réelle
+    (`JUMP_FORCE`/`GRAVITY`/`RUN_SPEED` de `Player.js`, réduite dans les `gravityZones`) —
+    32 plateformes solides, 0 isolée. Les échecs de traversée observés en testant au clavier
+    scripté (Playwright, sauts mal timés) sont donc bien le même faux-positif "script mal timé,
+    pas un bug de niveau" déjà rencontré pour la Jungle/les Égouts — mais cette fois confirmé
+    par un calcul exhaustif plutôt que par une nouvelle tentative de script mieux timé, plus
+    fiable pour un niveau à embranchements/dénivelés multiples qu'un simple couloir.
+  - **Règle explicitement respectée (demande utilisateur)** : "ne pas rallonger artificiellement
+    avec un long couloir, des zones vides, des plateformes répétées" — chaque mètre de
+    profondeur (z: 0 à -122, plus 12u de dénivelé vertical) porte au moins un élément de
+    gameplay (saut, plateforme mobile/qui tombe, hazard, ennemi, embranchement secret), jamais
+    un couloir de remplissage.
+
+- **Niveau Temple final + Boss** (`src/game/TempleLevel.js`/`src/game/AdventureBoss.js`) :
+  construits dans la même passe de correction que l'Espace, suite à un bug de progression
+  signalé ("j'ai les 3 cristaux mais aucun accès au niveau/boss final") — le déverrouillage sur
+  la carte fonctionnait déjà correctement (`progress.crystals.length >= 3`, vérifié en
+  injectant une progression à 3/3 : le Temple passe bien de 🔒 à "Disponible"), le VRAI bug
+  était ailleurs : le stub d'alors avait une `endZone` (rayon 4) à ~0.7u du point de spawn — un
+  joueur qui cliquait Temple bascule en écran de victoire en **moins d'une frame**, sans avoir
+  rien vu ni combattu (confirmé par script Playwright : `screen-victory` actif dès le clic,
+  aucun autre écran entre les deux). "Aucun accès au boss" décrivait donc un accès qui EXISTAIT
+  mais menait instantanément à une fin vide plutôt qu'à un vrai niveau.
+  - **Corrigé à la racine, pas par un simple déplacement de la zone de fin** : un niveau qui
+    possède `level.boss` n'a désormais **plus de `endZone` franchissable du tout** —
+    `AdventureMode.update()` bascule sur un branchement dédié (`if (this.level.boss) {...} else
+    { <ancien test endZone> }`) qui ne déclenche JAMAIS la victoire par position, uniquement par
+    la MORT du boss (avec un court délai, `BOSS_VICTORY_DELAY` = 1400ms, pour laisser voir/
+    entendre l'explosion — même patron que le boss du FPS, voir "Vue et tir (FPS)"). `endZone`
+    reste dans le contrat de retour de `TempleLevel.js` (position/rayon nominaux, jamais lus en
+    pratique) uniquement pour respecter la forme commune à tous les niveaux.
+  - **`AdventureBoss.js`, adapté de `src/modes/fps/Boss.js`** (FSM volontairement SIMPLE — même
+    choix de projet assumé, "un boss fiable plutôt qu'une machine à états complexe et fragile")
+    mais pour un combat 3e personne : hit-detection par `circleOverlap`/`player.attackHitbox`
+    (réutilise EXACTEMENT le système déjà utilisé contre les ennemis normaux, voir Enemies.js —
+    pas de raycast, le FPS n'a pas de caméra 1re personne ici). FSM : `dormant → intro → chase ↔
+    attack(slam) / charge(phase≥2) → staggered(phase≥2) → dead`. `phase` dérivée du `%` de vie
+    restant (`get phase()`, pas un état dupliqué, même règle que le boss FPS).
+  - **Silhouette originale, pas une copie** (voir ASSETS.md) : un golem de pierre ancienne avec
+    un **cœur-cristal** comme point faible visuel — écho DÉLIBÉRÉ du motif des cristaux
+    collectés dans les 3 premiers niveaux ("briser son cœur de cristal" fait sens narrativement
+    dans CETTE campagne précise, pas un trope générique repris tel quel). Nom `GARDIEN DE
+    PIERRE` (distinct du `LE GARDIEN` du FPS, même s'ils partagent la même famille conceptuelle
+    "gardien final").
+  - **Fenêtre de vulnérabilité téléographiée en phase finale** (prévue dès la passe précédente,
+    voir CLAUDE.md) : après CHAQUE charge (touchée, bloquée par un mur, ou expirée), le boss
+    entre en `staggered` (1.4s, phase≥2 uniquement) — immobile, cœur-cristal très lumineux
+    (pulse rapide), dégâts du joueur DOUBLÉS pendant cette fenêtre (`takeDamage` teste
+    `this.state === State.STAGGERED`). Récompense le joueur d'avoir survécu/esquivé la charge,
+    pas seulement de l'avoir "bloquée" par hasard.
+  - **Dangereux pour le joueur UNIQUEMENT pendant une fenêtre d'attaque active**
+    (`checkPlayerHit`, testé sur `_attackActive`) — contrairement à un ennemi normal
+    (`Enemies.js`, dangereux au moindre contact). Un boss est censé durer plusieurs échanges ;
+    le rendre létal au simple contact (en le poursuivant/l'esquivant) aurait été injustement
+    punitif pour un combat pensé pour durer, pas pour une esquive parfaite obligatoire.
+  - **Déclenchement** : `level.bossTrigger` ({x,z,radius}) — le boss dort au fond de l'arène
+    jusqu'à ce que le joueur le franchisse (`boss.activate()` + `audio.bossRoar()` + message
+    HUD), même patron que `bossTriggerZ` du FPS — pas de combat "dans le dos" du joueur pendant
+    qu'il traverse l'approche.
+  - **Détection de la mort AU POINT EXACT où le dégât est appliqué**, pas par une comparaison
+    avant/après ailleurs dans `update()` — même piège déjà documenté pour le boss du FPS (voir
+    "Pièges connus") appliqué préventivement ici dès la première version, pas retrouvé après
+    coup : le bloc "joueur touche le boss" (`AdventureMode.update()`) teste `!boss.alive`
+    IMMÉDIATEMENT après `boss.takeDamage(1)`, dans le MÊME bloc qui vient d'infliger le dégât.
+  - **Barre de vie HUD** (`#adventure-boss-bar`, même patron DOM/CSS que `#fps-boss-bar`, voir
+    "Vue et tir (FPS)") : `GameState.boss` (`{name, health, maxHealth}` ou `null`), mis à jour
+    directement par `AdventureMode.js` chaque frame pendant que le combat est actif — même
+    patron que `hasCrystal` (pas de méthode dédiée). `null` tant qu'il est dormant ou déjà
+    vaincu (barre masquée).
+  - **Piège trouvé et corrigé PENDANT cette construction, avant tout playtest** (pas après coup)
+    : `AdventureBoss` n'a AUCUNE physique de sol (contrairement à `Player.js`, qui corrige sa
+    position Y par gravité) — sa position Y reste exactement celle donnée au spawn tant qu'il ne
+    saute pas. Un premier essai l'avait spawné à `y: 0` alors que le sol de l'arène (`addPlatform
+    (..., y: 0, h: 1, ...)`) a son sommet réel à `y: 1` (`Box.maxY = y + h`, voir
+    `Collision.js`) — le boss se serait retrouvé avec les pieds sous le sol visible. Corrigé
+    avant le premier lancement (`y: 1`, commentaire dédié dans `TempleLevel.js` pour éviter la
+    même erreur sur un futur spawn).
+  - **Déséquilibre trouvé PAR SIMULATION en jeu réelle, corrigé en 2 leviers** : un premier
+    combat scripté (Playwright, approche continue + spam d'attaque, sans esquive) s'est terminé
+    en GAME OVER après seulement ~8s malgré 2 coups portés au boss — le vrai problème n'était
+    pas un bug mais un DÉSÉQUILIBRE : la règle "un contact = mort" (héritée du reste du jeu,
+    volontairement conservée pour rester cohérente) donne 3 vies pour un combat qui exige ~9
+    coups réussis pendant que le boss attaque en quasi-continu si le joueur ne recule jamais.
+    Corrigé sans introduire de 2e système de dégâts (qui aurait cassé la cohérence "un contact =
+    mort" partout ailleurs) :
+    1. `SLAM_COOLDOWN` (1.5s, nouveau) : avant cette passe, le boss pouvait ré-enchaîner un slam
+       quasi immédiatement si le joueur restait à portée sans reculer pendant la récupération
+       (0.4s) — ajoute une vraie fenêtre de riposte après CHAQUE slam, condition du "on meurt
+       d'une erreur, pas d'une impossibilité à réagir" (demande explicite du brief).
+    2. `SLAM_WINDUP` relevé (0.6s → 0.8s) : plus de temps de réaction visuelle avant l'impact.
+    3. `GameState.reset(startPosition, totalGems, startingLives = 3)` gagne un 3e paramètre
+       optionnel — `TempleLevel.js` retourne `startingLives: 5` (les 3 autres niveaux restent à
+       3, valeur par défaut). Un combat SOUTENU mérite un budget de vies plus généreux qu'un
+       ennemi normal évitable en un instant, sur la MÊME règle de mort — pas une exception à la
+       règle, un budget différent pour un design différent.
+    Revérifié après ces 3 changements : le MÊME script (toujours sans esquive) gagne désormais
+    le combat (santé du boss 100% → 88,9% → 55,6% → 11,1% → mort, écran "ADVENTURE COMPLETE !"),
+    confirmant qu'un joueur qui recule ne serait-ce que partiellement pendant les fenêtres de
+    windup aurait une marge confortable. **Règle pour tout futur ajustement de boss** : un
+    combat scripté SANS esquive qui perd est un signal de déséquilibre réel à corriger, pas un
+    faux-positif à ignorer comme un simple saut mal timé — contrairement à un gap de plateforme
+    (où la solution attendue est un timing précis), un combat est censé rester gagnable même
+    par un joueur qui ne joue pas parfaitement.
+  - **Arène** : sol 22×24, 4 piliers de ruine aux coins (`addRuinPillar`, réutilisé tel quel) +
+    2 piliers brisés supplémentaires, torches murales (`addTorch`, flamme + `PointLight`),
+    anneau de colonnes lointaines en arrière-plan (décor pur, aucun coût de collision) pour
+    suggérer un temple bien plus vaste que la seule arène jouable — répond à la demande "décor/
+    arrière-plan spectaculaire". Checkpoint avant le déclencheur du boss (le joueur ne repart
+    jamais du tout début de l'approche après une mort en combat).
+  - **Écran "ADVENTURE COMPLETE !"** : déjà câblé (titre dynamique via `summary.nextLevelId ===
+    null`, voir "Score et leaderboard arcade") — déclenché par la mort du boss comme n'importe
+    quelle autre victoire de niveau, `AdventureSave.markBossDefeated()` + score `adventure-any`
+    soumis au même moment (aucun changement nécessaire côté `main.js` pour ce chemin, seul
+    `_endGame(true)` étant désormais appelé par le boss plutôt que par `endZone`). Nouveau :
+    `main.js` détecte la transition EXACTE "2 → 3 cristaux" (capturée AVANT
+    `campaign.recordLevelComplete`, qui persiste immédiatement) pour afficher "🔓 TOUS LES
+    CRISTAUX RÉUNIS : LE TEMPLE FINAL EST OUVERT !" sur l'écran de victoire du niveau qui vient
+    de donner le 3e cristal — une seule fois, jamais réaffiché en rejouant un niveau déjà
+    terminé (sans quoi `summary.allCrystals` resterait vrai pour toujours après coup).
 
 ## Système de course (karting)
 
@@ -1102,27 +1698,41 @@ OPTIONS → AUDIO) via `audio.getContext()`, sans passer par `MusicEngine` lui-m
 ## Score et leaderboard arcade
 
 - **Générique par construction, pas N implémentations séparées** : `src/game/Leaderboard.js`
-  (`LeaderboardStore`) ne connaît que des ids de chaîne (`GAME_IDS = ['adventure',
-  'karting-track1', 'karting-track2', 'karting-track3', 'superhero', 'fps', ...ids rhythm]`) —
-  ajouter un jeu (ou un circuit karting de plus) un jour ne demande qu'un id de plus dans
-  `GAME_IDS`/`GAME_LABELS`, aucun autre code à toucher. `src/ui/LeaderboardUI.js` (l'overlay de
-  saisie du pseudo + le rendu du tableau top 10) ne connaît pas non plus les modes de jeu,
-  seulement `LeaderboardStore` — même patron que `ControlsMenu`/`AudioMenu` (DOM pur, pas de
-  dépendance Three.js). **Karting a un id de classement PAR CIRCUIT** (pas un seul `karting`
-  générique, voir "Système de course (karting)") : des temps de tour de circuits de longueurs
-  différentes n'ont pas de sens comparés dans le même top 10 — `main.js` calcule l'id
-  (`karting-${trackId}`) au moment de soumettre le score, pas via une table statique appState ->
-  gameId comme les 3 autres modes de base (`APP_STATE_TO_GAME_ID` exclut délibérément karting
-  ET rhythm pour cette raison — voir "Mode Rythme" pour l'équivalent
+  (`LeaderboardStore`) ne connaît que des ids de chaîne (`GAME_IDS = ['adventure-jungle',
+  'adventure-sewers', 'adventure-space', 'adventure-temple', 'adventure-any', 'karting-track1',
+  'karting-track2', 'karting-track3', 'superhero', 'fps', ...ids rhythm]`) — ajouter un jeu (ou
+  un circuit/niveau de plus) un jour ne demande qu'un id de plus dans `GAME_IDS`/`GAME_LABELS`,
+  aucun autre code à toucher. `src/ui/LeaderboardUI.js` (l'overlay de saisie du pseudo + le
+  rendu du tableau top 10) ne connaît pas non plus les modes de jeu, seulement
+  `LeaderboardStore` — même patron que `ControlsMenu`/`AudioMenu` (DOM pur, pas de dépendance
+  Three.js). **Karting a un id de classement PAR CIRCUIT, Aventure un id PAR NIVEAU** (pas un
+  seul `karting`/`adventure` générique — voir "Système de course (karting)" et "Mode Aventure
+  (campagne)") : des temps de circuits/niveaux de longueurs différentes n'ont pas de sens
+  comparés dans le même top 10 — `main.js` calcule l'id (`karting-${trackId}` /
+  `adventure-${levelId}`) au moment de soumettre le score, pas via une table statique appState ->
+  gameId comme les 2 autres modes de base (`APP_STATE_TO_GAME_ID` exclut délibérément karting,
+  aventure ET rhythm pour cette raison — voir "Mode Rythme" pour l'équivalent
   `rhythmGameId(songId, difficulty)`). Migration silencieuse : d'anciennes entrées sous l'id
-  `karting` (avant l'introduction des 3 circuits) restent en `localStorage` mais ne sont plus
-  jamais lues/écrites. **Le mode Rythme pousse cette généricité un cran plus loin** : ses ids
+  `karting` (avant l'introduction des 3 circuits) ou `adventure` (avant l'introduction de la
+  campagne à 4 niveaux) restent en `localStorage` mais ne sont plus jamais lues/écrites. **Le
+  mode Rythme pousse cette généricité un cran plus loin** : ses ids
   (`rhythm-<songId>-<difficulté>`) ne sont pas énumérés à la main dans `leaderboardSchema.js`
-  mais générés depuis `shared/rhythmSongs.js` (`SONGS`) — voir "Mode Rythme".
-- **Persistance** : un seul objet `{ adventure: [...], 'karting-track1': [...], ..., superhero:
-  [...], fps: [...] }` en `localStorage` (`retro-adventure-leaderboard-v1`, même convention de clé
-  versionnée que `KeyBindings.js`/`AudioManager.js`), chaque tableau trié par score décroissant et
-  tronqué à 10 entrées à chaque `submit()` — jamais plus de 10 entrées stockées par jeu/circuit.
+  mais générés depuis `shared/rhythmSongs.js` (`SONGS`) — voir "Mode Rythme". `adventure-any`
+  (Any%, temps de campagne cumulé) est le seul id Aventure jamais alimenté DEPUIS un niveau
+  particulier — voir "Mode Aventure (campagne)".
+- **Persistance** : un seul objet `{ 'adventure-jungle': [...], 'karting-track1': [...], ...,
+  superhero: [...], fps: [...] }` en `localStorage` (`retro-adventure-leaderboard-v1`, même
+  convention de clé versionnée que `KeyBindings.js`/`AudioManager.js`), chaque tableau trié par
+  score décroissant et tronqué à 10 entrées à chaque `submit()` — jamais plus de 10 entrées
+  stockées par jeu/circuit/niveau.
+  Une entrée : `{ name, score, time, date, platform }` — `platform` (`'desktop'|'ios'|'android'|
+  'unknown'`, voir `shared/leaderboardSchema.js` `PLATFORMS`) est détectée automatiquement par
+  `DeviceManager.detectPlatform()` au moment du `submit()` (jamais choisie par le joueur — voir
+  `LeaderboardUI._confirm()`) et affichée en icône (`src/ui/PlatformIcons.js`, 🖥️/🍎/🤖/❔) dans
+  la cellule PLAYER du top 10 (`ACE 🖥️`), pas en 5e colonne de grille — la grille CSS à 4
+  colonnes (`.leaderboard-row`) reste inchangée, pour ne jamais serrer l'affichage sur mobile
+  étroit. Une entrée créée avant l'ajout de ce champ retombe silencieusement sur `'unknown'`
+  (même patron de migration que le reste de `normalizeEntry`).
 - **Score calculé par mode, jamais par `main.js`** — sauf pour Aventure/Karting/Super-héros où le
   calcul vit dans `main.js` (`computeAdventureScore`/`computeKartingScore`) faute de données
   suffisantes dans les callbacks `onGameOver`/`onVictory`/`onFinish`/`onComplete` déjà existants
@@ -1141,14 +1751,21 @@ OPTIONS → AUDIO) via `audio.getContext()`, sans passer par `MusicEngine` lui-m
   (à tenir à jour à un seul endroit).
 - **Flux "NEW HIGH SCORE"** : chaque écran de fin de partie appelle `maybeOfferHighScore(gameId,
   score)` juste après son calcul — si `leaderboard.isHighScore(gameId, score)` (score > 0 ET
-  au-dessus du 10e actuel), l'overlay `LeaderboardUI.promptHighScore()` s'affiche par-dessus et
-  capture le clavier (3-6 caractères alphanumériques, majuscules, Retour arrière, Entrée pour
-  valider, Échap pour annuler sans enregistrer) jusqu'à validation/annulation. **`.key` (pas
-  `.code`)** volontairement pour cette saisie : c'est du texte, pas une action de gameplay — voir
-  la distinction déjà faite pour `describeKey()` dans `ControlsMenu.js`. Le nom est filtré deux
-  fois (à la frappe dans `LeaderboardUI`, puis à nouveau par `sanitizeName()` dans
-  `LeaderboardStore.submit()` — défense en profondeur) et toujours affiché via `textContent`,
-  jamais `innerHTML`, pour qu'un pseudo ne puisse jamais injecter de HTML dans la page.
+  au-dessus du 10e actuel), l'overlay `LeaderboardUI.promptHighScore()` s'affiche par-dessus
+  jusqu'à validation (bouton SUBMIT ou Entrée) ou annulation (Échap, rien enregistré). Le champ
+  pseudo (`#highscore-input`) est un **vrai `<input type="text">`** (pas un `<div>` qui ne fait
+  qu'afficher du texte capturé au clavier global comme dans une version précédente) — voir
+  "Pièges connus" pour pourquoi ce n'est pas un détail cosmétique : c'est ce qui le rend
+  focusable/tactile nativement et fait apparaître le clavier virtuel sur mobile. 3-10 caractères
+  alphanumériques, majuscules (`NAME_MIN_LENGTH`/`NAME_MAX_LENGTH` dans
+  `shared/leaderboardSchema.js`, importées par `LeaderboardUI.js` plutôt que redéfinies en
+  littéral). Retour arrière/Entrée/la frappe elle-même passent nativement par
+  l'`<input>`/le `<form>` (le `<form>` valide déjà sur Entrée sans code dédié) ; **seul Échap**
+  (annulation, sans équivalent DOM natif ici) reste géré par un `keydown` dédié, comme avant. Le
+  nom est filtré deux fois (à la frappe dans `LeaderboardUI._onInput`, puis à nouveau par
+  `sanitizeName()` dans `LeaderboardStore.submit()` — défense en profondeur) et toujours affiché
+  via `textContent`, jamais `innerHTML`, pour qu'un pseudo ne puisse jamais injecter de HTML dans
+  la page.
 - **Piège de timing corrigé pendant le développement** : le listener `keydown` global de
   `main.js` (gestion d'Échap pour la pause) est enregistré **avant** celui de l'overlay de saisie
   du pseudo (créé dynamiquement, bien plus tard) — sur un même `EventTarget` (`window`), les
@@ -1158,30 +1775,36 @@ OPTIONS → AUDIO) via `audio.getContext()`, sans passer par `MusicEngine` lui-m
   en tout début du listener Échap de `main.js`, plutôt que de compter sur l'ordre
   d'enregistrement — voir "Pièges connus" pour la règle générale à en tirer.
 - **Navigation** : MENU PRINCIPAL → LEADERBOARD → sélection du jeu → top 10 → ← RETOUR — même
-  patron que OPTIONS → CONTRÔLES. Karting insère un sous-écran de plus (`screen-leaderboard-
-  karting-select`, un classement par circuit) entre la sélection et le top 10 : le bouton KARTING
-  de l'écran de sélection principal (`btn-leaderboard-karting-open`, hors boucle `GAME_IDS` — ce
-  n'est pas un gameId) ouvre ce sous-écran plutôt qu'un top 10 directement. Le mode Rythme insère
-  DEUX sous-écrans (chanson puis difficulté — voir "Mode Rythme") : `btn-leaderboard-rhythm-open`
-  (également hors boucle `GAME_IDS`) ouvre `screen-leaderboard-rhythm-select`, peuplé
-  dynamiquement en JS depuis `SONGS` (pas des boutons statiques comme les 3 circuits karting —
-  le nombre de chansons est amené à grandir). **La boucle `for (const gameId of GAME_IDS)`**
-  qui câble le clic de chaque bouton `btn-leaderboard-<gameId>` **exclut explicitement les ids
-  `rhythm-*`** (`if (gameId.startsWith('rhythm-')) continue;`) : contrairement au karting, ils
-  n'ont pas de bouton statique correspondant dans le DOM (ils sont générés en JS) — sans cette
-  exclusion, `getElementById(...)` renverrait `null` pour chacun d'eux et `.addEventListener`
-  sur `null` ferait planter tout `main.js` au chargement. Plusieurs origines possibles pour
-  l'écran "top 10" (`leaderboardListBackTarget` dans `main.js` :
-  `'select'`/`'karting-select'`/`'rhythm-difficulty-select'`/`'menu'`/`'pause'`) : les boutons
-  LEADERBOARD des écrans de fin de partie et le bouton LEADERBOARD du menu PAUSE sautent
-  directement à l'étape finale (le jeu — et pour karting/rhythm, le circuit/la chanson+difficulté
-  — est déjà connu) ; les boutons `btn-leaderboard-karting-trackN` utilisent `'karting-select'`
-  (retour au sous-écran karting) et les boutons de difficulté du mode Rythme utilisent
-  `'rhythm-difficulty-select'` (retour au sous-écran de difficulté de la MÊME chanson, pas à la
-  liste des chansons) ; les écrans de fin reviennent au menu principal depuis la liste (via
-  `goToMenu()`, jamais un simple changement d'écran — voir "Pièges connus" pour le bug de
-  scène/musique orpheline que ça corrige), la pause ramène à l'écran PAUSE
-  (`returnToPauseScreen()`) sans jamais abandonner la partie en cours.
+  patron que OPTIONS → CONTRÔLES. Karting et Aventure insèrent chacun un sous-écran de plus
+  (`screen-leaderboard-karting-select` / `screen-leaderboard-adventure-select`, un classement
+  par circuit/niveau) entre la sélection et le top 10 : le bouton KARTING/AVENTURE de l'écran de
+  sélection principal (`btn-leaderboard-karting-open` / `btn-leaderboard-adventure-open`, hors
+  boucle `GAME_IDS` — ce n'est pas un gameId) ouvre ce sous-écran plutôt qu'un top 10
+  directement. Les 5 boutons du sous-écran Aventure (`btn-leaderboard-adventure-jungle/sewers/
+  space/temple/any`) sont, comme les 3 boutons karting, des boutons STATIQUES du DOM dont l'id
+  correspond exactement à `btn-leaderboard-${gameId}` — la boucle générique `for (const gameId
+  of GAME_IDS)` (voir plus bas) les câble donc directement, aucun code Aventure-spécifique en
+  plus. Le mode Rythme insère DEUX sous-écrans (chanson puis difficulté — voir "Mode Rythme") :
+  `btn-leaderboard-rhythm-open` (également hors boucle `GAME_IDS`) ouvre `screen-leaderboard-
+  rhythm-select`, peuplé dynamiquement en JS depuis `SONGS` (pas des boutons statiques comme
+  Karting/Aventure — le nombre de chansons est amené à grandir). **La boucle `for (const gameId
+  of GAME_IDS)`** qui câble le clic de chaque bouton `btn-leaderboard-<gameId>` **exclut
+  explicitement les ids `rhythm-*`** (`if (gameId.startsWith('rhythm-')) continue;`) :
+  contrairement à Karting/Aventure, ils n'ont pas de bouton statique correspondant dans le DOM
+  (ils sont générés en JS) — sans cette exclusion, `getElementById(...)` renverrait `null` pour
+  chacun d'eux et `.addEventListener` sur `null` ferait planter tout `main.js` au chargement.
+  Plusieurs origines possibles pour l'écran "top 10" (`leaderboardListBackTarget` dans
+  `main.js` : `'select'`/`'karting-select'`/`'adventure-select'`/`'rhythm-difficulty-select'`/
+  `'menu'`/`'pause'`) : les boutons LEADERBOARD des écrans de fin de partie et le bouton
+  LEADERBOARD du menu PAUSE sautent directement à l'étape finale (le jeu — et pour karting/
+  aventure/rythme, le circuit/niveau/la chanson+difficulté — est déjà connu) ; les boutons
+  `btn-leaderboard-karting-trackN`/`btn-leaderboard-adventure-<levelId>` utilisent
+  `'karting-select'`/`'adventure-select'` (retour au bon sous-écran) et les boutons de
+  difficulté du mode Rythme utilisent `'rhythm-difficulty-select'` (retour au sous-écran de
+  difficulté de la MÊME chanson, pas à la liste des chansons) ; les écrans de fin reviennent au
+  menu principal depuis la liste (via `goToMenu()`, jamais un simple changement d'écran — voir
+  "Pièges connus" pour le bug de scène/musique orpheline que ça corrige), la pause ramène à
+  l'écran PAUSE (`returnToPauseScreen()`) sans jamais abandonner la partie en cours.
 - **Synchronisation serveur optionnelle** (`src/net/LeaderboardSync.js`, voir "Backend
   optionnel") : décore `LeaderboardStore` en gardant `getTop`/`isHighScore`/`submit`
   **synchrones** — `submit()` persiste en local d'abord (inchangé), puis pousse le score vers le
@@ -1191,6 +1814,96 @@ OPTIONS → AUDIO) via `audio.getContext()`, sans passer par `MusicEngine` lui-m
   d'écrasement). `main.js` appelle `pullAll()` au démarrage et `pullRemote(gameId)` à chaque
   ouverture de `openLeaderboardList()` — avec une garde (`leaderboardCurrentGameId`) contre une
   réponse réseau tardive qui écraserait l'écran d'un jeu ouvert entre-temps.
+
+## Panel admin
+
+Outil d'opérateur (pas une fonctionnalité du jeu) pour administrer le leaderboard : voir/
+rechercher/filtrer/trier les scores, en supprimer un, réinitialiser un jeu ou tous les jeux,
+exporter en CSV. **Nécessite le backend optionnel** (voir "Backend optionnel" ci-dessous) — sans
+lui, aucune administration réelle n'est possible, et le panel l'affiche clairement plutôt que de
+simuler une gestion locale non sécurisable.
+
+- **Page totalement séparée du jeu** : `admin.html` (racine, sibling d'`index.html`) est un
+  **second point d'entrée Vite** (`vite.config.js`, `build.rollupOptions.input`), avec son propre
+  module (`src/admin/AdminApp.js`) et sa propre feuille de style (`src/admin/admin.css`, qui
+  réutilise la palette/les boutons de `src/style.css` via `@import` plutôt que de les dupliquer).
+  `src/main.js` n'importe jamais `src/admin/`, et réciproquement — le panel admin n'entre donc
+  jamais dans le bundle JS du jeu (~700 Ko) et ne peut pas être atteint depuis le menu principal
+  (aucun bouton/lien n'y mène nulle part dans le jeu, conforme à "pas visible comme une
+  fonctionnalité normale"). En dev, atteignable directement via `http://localhost:5173/admin.html`
+  (Vite build multi-page) ; en prod (déploiement à origine unique, voir "Backend optionnel"),
+  `server/app.js` sert `dist/admin.html` à la fois via `express.static` (`/admin.html`) et un
+  alias explicite `GET /admin` (route ajoutée AVANT le fallback SPA générique, qui servirait
+  sinon `index.html` — le jeu — pour ce chemin).
+- **Sécurité — analyse et modèle retenu** : aucune authentification n'existait nulle part dans le
+  projet avant ce panel ; le serveur Express était entièrement ouvert. Un mot de passe comparé en
+  JS **côté client** (`if (password === '...')`) serait entièrement visible/contournable — donc
+  écarté d'office. `localStorage` seul ne peut par construction protéger aucune opération
+  (modifiable via les devtools par n'importe qui) — donc toute suppression/reset **doit** passer
+  par le serveur, seul endroit qui peut réellement refuser une requête. Mécanisme retenu
+  (`server/routes/admin.js`, **seules routes protégées du projet** — `routes/leaderboard.js`/
+  `routes/levels.js` restent volontairement ouvertes, cette donnée étant déjà un classement
+  public) :
+  - Mot de passe unique dans `process.env.ADMIN_PASSWORD` (jamais dans le code, jamais expédié au
+    client). **Absent -> admin désactivé** (`/api/admin/login` renvoie 503 explicite) plutôt qu'un
+    mot de passe par défaut devinable : sécurisé par défaut, jamais une fausse sécurité. En
+    développement, peut vivre dans `server/.env` (chargé par un petit loader maison dans
+    `server/index.js`, ~10 lignes, aucune dépendance de plus — voir le commentaire dans ce
+    fichier ; `.env`/`server/.env` déjà dans `.gitignore`) plutôt que dans le shell à chaque fois.
+  - `POST /api/admin/login { password }` compare via `crypto.timingSafeEqual` sur deux hachages
+    SHA-256 de longueur fixe (évite une fuite par timing ET l'exception que `timingSafeEqual`
+    lève sur deux buffers de tailles différentes). Succès -> jeton opaque
+    (`crypto.randomBytes(24)`) gardé dans une `Map` **en mémoire serveur uniquement** (jamais
+    persisté sur disque), expiration glissante 4h. **Un redémarrage du serveur invalide toutes
+    les sessions admin** — attendu et documenté, pas un bug.
+  - Anti-brute-force minimal en mémoire par IP (`req.ip`) : 5 échecs -> verrouillage 15 min (429),
+    quelques lignes, aucune dépendance de plus.
+  - `requireAdmin` (vérifie `Authorization: Bearer <token>`) protège uniquement les routes de
+    **mutation** (`DELETE /api/admin/leaderboard[/:gameId[/:date]]`, `POST /api/admin/logout`).
+    **Les lectures restent l'endpoint public existant** `GET /api/leaderboard/:gameId` (aucun
+    nouvel endpoint de lecture/stats) : `AdminApp.js` calcule tout (compteurs, répartition par
+    plateforme, tri/recherche/export CSV) **côté client** en mémoire à partir de ce même GET —
+    évite d'ajouter un endpoint dédié pour un calcul trivial sur "quelques centaines d'entrées"
+    (échelle déjà annoncée par `docs/backend.md`).
+  - **Limite assumée, documentée plutôt que cachée** : une suppression/reset admin agit sur
+    `server/data/leaderboard.json` — définitif et visible par tout le monde immédiatement. La
+    seule chose qu'elle ne peut PAS faire : effacer la copie `localStorage` déjà présente dans le
+    navigateur du joueur qui avait initialement soumis ce score précis — il continuera de le voir
+    dans SON classement local à lui seul (jusqu'à vider les données du site), mais ce score ne
+    revient jamais côté serveur ni chez les autres joueurs/le panel admin, car aucun code ne
+    "re-pousse" une liste locale entière vers le serveur : `LeaderboardSync.submit()` (le seul
+    chemin d'écriture réseau) n'est appelé que pour un score **nouveau**, jamais pour
+    resynchroniser tout `LeaderboardStore.data[gameId]` — vérifié dans `LeaderboardSync.js`/
+    `main.js`. Limite mineure/cosmétique, pas une résurrection du score supprimé.
+- **Suppression d'une entrée précise** : identifiée par son `date` (timestamp `Date.now()` déjà
+  posé à la soumission, voir `normalizeEntry`) plutôt qu'un `id` dédié — unique en pratique, pas
+  besoin d'étendre le schéma pour ça. `DELETE /api/admin/leaderboard/:gameId/:date`.
+- **Reset par jeu et reset global** (`DELETE /api/admin/leaderboard/:gameId` /
+  `DELETE /api/admin/leaderboard`) : la confirmation "taper RESET ALL" (voir `AdminApp._confirm`,
+  modale générique réutilisée pour les 3 actions destructrices) est une friction **côté client
+  uniquement** — le serveur applique ce qui est demandé dès que l'appelant est authentifié, même
+  distinction confirmation-UI/autorisation-serveur que le reste du projet.
+- **`AdminApp.js` réutilise `GAME_IDS`/`GAME_LABELS` de `shared/leaderboardSchema.js`** (jamais
+  une liste de jeux dupliquée) pour peupler le sélecteur — le Rythme y apparaît donc déjà séparé
+  par chanson+difficulté (`rhythm-<songId>-<difficulté>`, mêmes ids/libellés que le leaderboard
+  joueur), sans code spécifique. Icônes/libellés de plateforme (`PLATFORM_ICON`/`PLATFORM_LABEL`/
+  `renderPlatformBadge`) réutilisés depuis `src/ui/PlatformIcons.js` — même carte que le
+  leaderboard joueur, jamais dupliquée. `formatTime` réutilisé depuis `src/ui/KartingHUD.js`
+  (même réutilisation cross-`ui/` déjà pratiquée par `LeaderboardUI.js`).
+- **Export CSV** : généré côté client (`Blob` + lien `download`) à partir de la table
+  actuellement affichée (filtrée/triée) — aucune route serveur dédiée.
+- **Jeton stocké sous une clé DÉDIÉE** (`retro-adventure-admin-token`, jamais
+  `retro-adventure-leaderboard-v1` — la clé du jeu) : le panel admin ne lit/n'écrit jamais les
+  données de jeu du joueur qui l'ouvrirait sur le même navigateur. Un jeton restauré au chargement
+  n'est PAS revalidé activement (aucune route ne le permettrait sans effet de bord) : la première
+  mutation tentée avec un jeton expiré renvoie 401 et ramène proprement à l'écran de login — les
+  lectures restant publiques de toute façon, ce n'est pas un risque, juste un compromis de
+  simplicité assumé pour un petit outil interne.
+- **Responsive** (voir "Support mobile / tactile" pour les principes réutilisés) : cibles
+  tactiles/`touch-action: manipulation` sur tous les champs (même piège de double-tap-zoom/
+  zoom-auto-iOS-sur-focus que la saisie du pseudo, voir "Pièges connus"), `env(safe-area-inset-*)`,
+  table large dans un conteneur `overflow-x: auto` dédié plutôt qu'un débordement horizontal de
+  la page.
 
 ## Règles concernant les assets
 
@@ -1238,8 +1951,63 @@ toute modification :
 3. `npm run dev`, ouvrir le jeu : le menu principal doit afficher les 5 boutons (AVENTURE,
    KARTING, SUPER HERO, FPS, RHYTHM) + OPTIONS. KARTING ouvre un sous-menu (COURSE RAPIDE /
    CHAMPIONNAT), pas directement une course.
-4. **Mode Aventure** : déplacement/course/saut/attaque, un précipice, la plateforme mobile et
-   celle qui tombe, un ennemi de chaque type, une chute mortelle + respawn, la victoire.
+4. **Mode Aventure** : AVENTURE (menu principal) ouvre désormais la CARTE DE CAMPAGNE, pas
+   directement une partie — voir "Mode Aventure (campagne)". Sur une progression neuve, seule
+   JUNGLE doit être cliquable (ÉGOUTS/ESPACE 🔒, TEMPLE FINAL "Nécessite les 3 cristaux (0/3)").
+   Dans chaque niveau lancé depuis la carte : déplacement/course/saut/attaque, un précipice, la
+   plateforme mobile et celle qui tombe, un ennemi de chaque type, une chute mortelle + respawn,
+   la victoire. **Critères visuels du personnage (communs aux 4 niveaux)** : il doit se lire
+   immédiatement comme un animal cartoon (grosse tête, museau, oreilles, queue), jamais comme un
+   humain générique ; la marche/course doit montrer une inclinaison avant + balancement de
+   bras/jambes qui accélère visiblement en course ; l'atterrissage après un saut doit montrer un
+   bref "squash-and-stretch" ; une mort par ennemi/hasard (pas par chute) doit montrer un flinch
+   bref avant la chute. **Terminer JUNGLE** doit : afficher l'écran "NIVEAU TERMINÉ !" (pas
+   "ADVENTURE COMPLETE !", réservé au dernier niveau), débloquer ÉGOUTS sur la carte — vérifier
+   la persistance après un VRAI rechargement de page, pas seulement en mémoire — et proposer
+   CONTINUER (niveau suivant) en plus de REJOUER/LEADERBOARD/MENU. Le cristal ramassé en fin de
+   niveau doit passer l'indicateur HUD 🔷 CRISTAL de grisé à émissif dès le ramassage.
+4bis. **Niveau Égouts** (voir "Mode Aventure (campagne)") : thème sombre/industriel nettement
+   distinct de la Jungle (pas juste un reteinte), textures métal rouillé/grille visibles (pas un
+   aplat), corridor muré traversable sans collision fantôme (premier niveau à utiliser des vrais
+   murs latéraux), panneau d'avertissement visible AVANT chaque zone dangereuse (fosse toxique,
+   flaque, vapeur), message "Zone dangereuse !" + mort au contact d'un hazard, obstacle rotatif
+   synchronisable au timing, vanne qui change d'aspect et tourne une fois déclenchée, silhouettes
+   "rat mutant"/"robot de maintenance" lisibles et distinctes des ennemis jungle, chemin secret
+   avec gemme rare, cristal de fin distinct des gemmes normales (plus gros, glow marqué).
+   **Lisibilité des hazards** (passe de correction) : chaque danger a sa PROPRE couleur de
+   particule (vapeur blanc-bleuté, boue verte, obstacle rotatif rouge-orangé — jamais tous verts
+   comme avant cette passe) ; la buse de vapeur est un vrai objet visible (pas juste des
+   particules sans source) dont la lumière monte avant le jet ; l'obstacle rotatif a un anneau
+   peint au sol sous son balayage + des feux clignotants aux extrémités du bras ; la fosse
+   toxique émet un signal de bulles périodique visible avant même d'en approcher.
+4ter. **Niveau Espace** (voir "Mode Aventure (campagne)") : un premier passage normal (pas un
+   speedrun) doit prendre plusieurs minutes, pas quelques secondes — 7 zones identifiables
+   (entrée → apprentissage → lasers → section verticale → zone technique → finale → sortie),
+   3 checkpoints. Les lasers doivent être clairement visibles même éteints (émetteurs aux deux
+   bouts) et s'illuminer/s'épaissir avant de devenir dangereux. La zone de gravité réduite doit
+   être visuellement délimitée (halo/cylindre translucide) et donner une sensation de saut
+   nettement plus flottante/haute que le reste du niveau — vérifier qu'un saut dans cette zone
+   franchit un dénivelé qui semblerait impossible ailleurs dans le jeu. Console/interrupteur qui
+   ouvre une porte technique, patch électrique avec crépitement de lumière irrégulier, drones
+   (silhouette de disque volant) et sentinelles (un seul œil central) visuellement distincts des
+   ennemis des 2 niveaux précédents. Cristal de fin propre à ce niveau.
+4quater. **Niveau Temple final + Boss** (voir "Mode Aventure (campagne)") : injecter une
+   progression à 3 cristaux (localStorage) doit rendre TEMPLE FINAL cliquable sur la carte
+   ("Disponible", pas "🔒") ; entrer dans le niveau ne doit JAMAIS afficher un écran de victoire
+   instantané (le joueur doit voir l'arène, ses piliers/torches, avant tout autre écran). Avancer
+   jusqu'au déclencheur doit réveiller le boss (rugissement + barre de vie "GARDIEN DE PIERRE" au
+   HUD). Son attaque au sol (slam) et sa charge (débloquée en dessous de 66% de vie) doivent
+   toutes deux être identifiables par un temps de préparation visible AVANT de pouvoir toucher le
+   joueur ; après chaque charge, le boss doit rester immobile un court instant avec son
+   cœur-cristal très lumineux (fenêtre de dégâts doublés). 5 vies pour ce niveau (contre 3
+   ailleurs) doivent apparaître au HUD. Le combat doit rester gagnable par un joueur qui recule
+   pendant les phases de préparation (pas seulement par un score parfait) ; sa mort doit
+   déclencher un court délai (particules/son) avant l'écran "ADVENTURE COMPLETE !", jamais une
+   transition instantanée. Terminer la campagne pour la toute première fois (aucun niveau
+   suivant) doit marquer le boss vaincu (persistant après rechargement) et soumettre un score
+   `adventure-any`. Récupérer le 3e cristal (le niveau qui fait passer de 2 à 3) doit afficher
+   "TOUS LES CRISTAUX RÉUNIS : LE TEMPLE FINAL EST OUVERT !" sur CET écran de victoire précis —
+   rejouer ensuite un niveau déjà terminé ne doit PLUS jamais réafficher ce message.
 5. **Mode Karting** :
    - **Course rapide** : depuis KARTING → COURSE RAPIDE, lancer CHAQUE circuit (1 URBAIN, 2
      MONTAGNE, 3 NOCTURNE) au moins une fois — décompte 3-2-1-GO, accélération/frein/marche
@@ -1309,17 +2077,20 @@ toute modification :
    ramener à OPTIONS, lui-même ramenant au menu principal ou à la pause selon d'où OPTIONS a été
    ouvert — voir "Pièges connus" pour le bug de débordement que ça a corrigé.
 10. **Leaderboard** : depuis le menu principal, LEADERBOARD → un jeu → top 10 (vide au premier
-    lancement) → ← RETOUR (deux niveaux) ; pour KARTING, un niveau de plus (← RETOUR à trois
-    niveaux) : LEADERBOARD → KARTING → un des 3 circuits → top 10 → ← RETOUR ramène au sous-écran
-    des 3 circuits, pas à la sélection principale. Pour RHYTHM, DEUX niveaux de plus (← RETOUR à
-    quatre niveaux) : LEADERBOARD → RHYTHM → une des chansons → une des 3 difficultés → top 10 →
-    ← RETOUR ramène au sous-écran de difficulté de la MÊME chanson (pas à la liste des chansons).
-    Terminer une course/chanson avec un score qui entre dans le top 10 **du bon
-    circuit/chanson+difficulté** doit afficher l'overlay NEW HIGH SCORE (Rythme : sans ligne
-    TIME, voir "Mode Rythme") ; taper 3-6 caractères alphanumériques, Retour arrière pour
-    corriger, Entrée pour valider (désactivé sous 3 caractères), Échap pour annuler sans
-    enregistrer. Le score doit apparaître dans le bon classement (jamais celui d'un autre jeu NI
-    d'un autre circuit karting/chanson+difficulté rythme), rester après un rechargement de page
+    lancement) → ← RETOUR (deux niveaux) ; pour KARTING et AVENTURE, un niveau de plus (← RETOUR
+    à trois niveaux) : LEADERBOARD → KARTING → un des 3 circuits (ou LEADERBOARD → AVENTURE → un
+    des 4 niveaux + ANY%) → top 10 → ← RETOUR ramène au sous-écran des circuits/niveaux, pas à la
+    sélection principale. Pour RHYTHM, DEUX niveaux de plus (← RETOUR à quatre niveaux) :
+    LEADERBOARD → RHYTHM → une des chansons → une des 3 difficultés → top 10 → ← RETOUR ramène au
+    sous-écran de difficulté de la MÊME chanson (pas à la liste des chansons). Terminer une
+    course/niveau/chanson avec un score qui entre dans le top 10 **du bon circuit/niveau/
+    chanson+difficulté** doit afficher l'overlay NEW HIGH SCORE (Rythme : sans ligne TIME, voir
+    "Mode Rythme") ; taper 3-10 caractères alphanumériques dans le champ (clavier physique OU
+    tactile — vérifier que le clavier virtuel apparaît bien sur mobile, voir "Support mobile /
+    tactile" et "Pièges connus"), Retour arrière pour corriger, bouton SUBMIT ou Entrée pour
+    valider (désactivé sous 3 caractères), Échap pour annuler sans enregistrer. Le score doit
+    apparaître dans le bon classement (jamais celui d'un autre jeu NI d'un autre circuit
+    karting/niveau aventure/chanson+difficulté rythme), rester après un rechargement de page
     (`localStorage`), et le bouton LEADERBOARD de chaque écran de fin de partie doit ouvrir
     directement le classement du jeu (et, pour karting/rythme, du circuit/de la chanson+
     difficulté) concerné. Le bouton LEADERBOARD du menu PAUSE doit ouvrir directement le
@@ -1363,8 +2134,49 @@ toute modification :
     changement d'app/onglet avec un doigt posé (le retour sur l'onglet ne doit laisser aucune
     action tactile active), mettre en pause puis reprendre ne doit laisser aucun état tactile
     résiduel de la partie interrompue.
+13. **Plateforme + Panel admin** (voir "Score et leaderboard arcade" et "Panel admin") :
+    `npm run test:server` doit passer (couvre le champ `platform` et l'authentification admin de
+    bout en bout, headless). Manuellement : un score enregistré depuis un desktop affiche `🖥️`
+    dans le classement joueur, depuis un mobile réel/émulé `🍎` (iOS) ou `🤖` (Android) —
+    toujours inséré juste après le pseudo, jamais en 5e colonne. **Panel admin** : serveur
+    ÉTEINT, `/admin` affiche "BACKEND INJOIGNABLE" au login (pas un panel vide qui semble
+    fonctionner) ; serveur allumé SANS `ADMIN_PASSWORD` configuré, toute tentative de login
+    renvoie "ADMIN DÉSACTIVÉ" ; avec `ADMIN_PASSWORD=xxx npm run server`, se connecter à `/admin`
+    avec le bon mot de passe (un mauvais mot de passe doit être refusé, 5 échecs doivent
+    verrouiller temporairement), sélectionner un jeu (le Rythme doit lister chaque
+    chanson+difficulté séparément), vérifier les cartes stats (scores/joueurs uniques/meilleur
+    score/répartition plateforme), rechercher un pseudo, filtrer par plateforme, trier par
+    score/temps/date, supprimer UN score précis avec confirmation (il doit disparaître du
+    classement JOUEUR après un rechargement, mais un ANCIEN classement local déjà chargé dans un
+    autre onglet peut continuer à l'afficher pour son propre navigateur — limite documentée, pas
+    un bug), RESET CE JEU avec confirmation (n'affecte QUE ce jeu, vérifier qu'un autre jeu/
+    circuit reste intact), RESET TOUS LES LEADERBOARDS avec la saisie "RESET ALL" obligatoire
+    (le bouton CONFIRMER doit rester désactivé tant que le texte ne correspond pas exactement),
+    EXPORT CSV télécharge un fichier lisible. Le panel doit rester utilisable sur mobile (table
+    scrollable horizontalement, boutons/champs atteignables, pas de zoom involontaire — mêmes
+    précautions que la saisie du pseudo, voir "Pièges connus"). Vérifier enfin que `/admin` n'est
+    lié depuis AUCUN écran du jeu (menu principal, pause, options...).
 
 ## Pièges connus
+
+- **Un combat de boss testé par script SANS esquive qui se termine en défaite est un signal de
+  déséquilibre réel, PAS le même faux-positif qu'un saut de plateforme mal timé** : toute une
+  série de "morts" observées en testant les niveaux Aventure par script Playwright (Jungle,
+  Égouts, Espace) se sont révélées être le script qui n'appuyait pas Espace au bon moment contre
+  un vrai gap franchissable — jamais un bug de niveau, confirmé à chaque fois soit par un script
+  mieux timé soit par calcul géométrique direct. Le combat contre `AdventureBoss` (Temple final)
+  a d'abord semblé suivre le même patron (script mort en ~8s malgré des coups portés) — mais
+  CE cas était différent : contrairement à un gap de plateforme (où la seule variable est un
+  timing de saut précis, et où la solution attendue EST un timing précis), un combat de boss est
+  censé rester gagnable même par un joueur qui ne joue PAS parfaitement, ne serait-ce qu'en
+  reculant vaguement pendant les fenêtres de préparation. Un script qui fonce sans jamais reculer
+  et perd révèle donc un vrai problème de rythme d'attaque (le boss pouvait ré-enchaîner un slam
+  quasi immédiatement si le joueur restait à portée), pas une limite de la méthode de test —
+  corrigé par un cooldown dédié + plus de vies pour ce niveau précis (voir "Mode Aventure
+  (campagne)", "Niveau Temple final + Boss", pour le détail des 3 leviers). **Règle** : pour tout
+  futur boss/combat soutenu, ne jamais classer une défaite en test scripté comme "juste un script
+  mal timé" sans se demander d'abord si un joueur imparfait (pas nécessairement optimal) aurait
+  dû survivre — si la réponse est non, c'est un déséquilibre à corriger, pas un artefact de test.
 
 - **Écrans leaderboard invisibles ("écran noir" / bloqué sur la scène du jeu précédent) à
   cause d'une règle CSS ID qui écrasait silencieusement `position: absolute`** : `.screen`
@@ -1700,3 +2512,93 @@ toute modification :
   protégée si son échec ne doit pas bloquer le reste du gestionnaire — un simple `try/catch`
   suffit, mais l'oubli est invisible tant que le test ne couvre que le chemin "heureux" (ici :
   un vrai doigt sur un vrai écran).
+
+- **Double-tap-zoom navigateur sur le canvas de jeu (mobile), particulièrement visible en mode
+  Rythme** : le viewport (`maximum-scale=1.0`) et tous les widgets tactiles
+  (`VirtualJoystick`/`CameraTouchArea`/`TouchButton`, `touch-action: none` + `preventDefault()`
+  sur `pointerdown`) bloquaient déjà le double-tap-zoom partout où ils couvrent l'écran. Mais
+  `#game-canvas` lui-même n'avait aucun `touch-action` — invisible sur les 4 modes à
+  `ThirdPersonCamera`/`FirstPersonCamera` car le joystick + la zone caméra (chacun
+  `touch-action: none`) couvrent déjà 100% de la largeur par-dessus le canvas. Le mode Rythme
+  désactive ces deux zones (`disableJoystick`/`disableCameraZone`, voir "Mode Rythme" — ni
+  déplacement ni caméra pilotable), laissant une grande zone de canvas nue au-dessus des 4
+  boutons de lane, exposée avec le geste de zoom natif du navigateur — exactement le cas d'usage
+  (plusieurs taps rapides sur des notes) où ce mode est le plus sensible. Corrigé par
+  `html[data-mobile="true"] #game-canvas { touch-action: manipulation; }` (pas `none` : autorise
+  un futur pan/scroll sur le canvas si jamais nécessaire, supprime seulement le double-tap-zoom).
+  **Règle** : tout élément qui peut se retrouver directement sous le doigt sans widget tactile
+  par-dessus (pas seulement les boutons/zones de `src/ui/mobile/`) doit avoir son propre
+  `touch-action` explicite plutôt que de compter sur la couverture des widgets voisins, qui peut
+  changer d'un mode à l'autre (`MODE_LAYOUTS`).
+
+- **Saisie du pseudo NEW HIGH SCORE totalement impossible sur mobile : le champ n'était pas un
+  vrai `<input>`** — `#highscore-input` était un `<div>` affichant du texte (`textContent`),
+  rempli caractère par caractère par un `window.addEventListener('keydown', ...)` global lisant
+  `e.key`. Fonctionnait au clavier physique (desktop) mais un `<div>` n'est focusable/tactile
+  pour AUCUN navigateur mobile : aucun clavier virtuel ne pouvait donc jamais apparaître, quel
+  que soit l'endroit où le joueur touchait l'écran — un joueur mobile qui débloquait un score du
+  top 10 n'avait tout simplement aucun moyen de taper son nom. Ce bug était invisible en testant
+  uniquement au clavier physique (le seul chemin vérifié jusqu'ici, voir "Procédure de test").
+  Corrigé en remplaçant le `<div>` par un vrai `<input type="text">` dans un `<form>` (+ un
+  bouton SUBMIT, voir index.html) : le champ est nativement focusable/tactile, ce qui suffit à
+  faire apparaître le clavier natif quand le joueur le sélectionne — Retour arrière/Entrée/la
+  frappe passent alors nativement par l'`<input>`/le `<form>` (plus besoin de les intercepter à
+  la main), seul Échap (annulation, sans équivalent DOM natif) reste un `keydown` dédié. Détails
+  mobile nécessaires en plus pour que ce nouvel `<input>` soit réellement utilisable (voir
+  `LeaderboardUI.js`/`style.css`) : `font-size` ≥ 16px (sous ce seuil, iOS Safari zoome
+  automatiquement la page au focus d'un champ texte — piège différent mais adjacent à celui du
+  double-tap-zoom ci-dessus, même symptôme final), `-webkit-appearance: none` (neutralise le
+  style natif iOS qui casserait le look "borne d'arcade"), `.rebind-overlay` rendu défilable
+  (`overflow-y: auto` + `justify-content: safe center`, dégrade proprement en simple `center` là
+  où `safe` n'est pas supporté) pour que le bouton SUBMIT reste atteignable même quand le
+  clavier virtuel réduit le viewport visuel, et `.blur()` explicite à la fermeture pour refermer
+  le clavier. **Règle** : un champ de saisie custom (`<div>`/`contenteditable` stylé, capture
+  clavier globale) peut sembler fonctionner parfaitement en développement/test desktop tout en
+  étant strictement inutilisable sur mobile — dès qu'une saisie de texte doit marcher sur
+  mobile, un vrai élément de formulaire natif (`<input>`/`<textarea>`) n'est pas une préférence
+  de style, c'est la seule façon d'obtenir le clavier virtuel du système.
+
+- **Le maintien de R (RECOMMENCER) restait actif pendant la saisie du pseudo NEW HIGH SCORE,
+  capable de redémarrer la partie AVANT que le score ne soit enregistré** : `animate()` decide
+  d'appeler `updateRestartHold(dt)` sur la base de `appState` seul — or `appState` reste sur le
+  mode en cours (pas de `App.GAMEOVER` dédié, voir "Architecture multi-mode") pendant tout
+  l'écran de fin ET l'overlay `LeaderboardUI`, qui peut rester ouvert plusieurs secondes le
+  temps de taper un nom. Un pseudo contenant R maintenu quelques instants (ex. taper "RRR", ou
+  simplement laisser un doigt sur la touche en réfléchissant) pouvait donc franchir le seuil de
+  0.6s et déclencher `restartCurrentMode()` en pleine saisie, perdant le score qui venait
+  d'être obtenu sans jamais avoir pu l'enregistrer. Corrigé par une garde explicite
+  `leaderboardUI.isActive` en tête de ce bloc dans `animate()` (même flag déjà utilisé pour
+  empêcher Échap d'ouvrir la pause par-dessus l'overlay, voir plus haut "Deux
+  `window.addEventListener('keydown', ...)`...") — `resetRestartHold()` tant que l'overlay est
+  actif, comme pour n'importe quel état hors-jeu. **Règle** : `leaderboardUI.isActive` doit être
+  vérifié par tout code de `main.js` qui agit sur la base de `appState` seul pendant qu'un mode
+  reste techniquement "actif" (pas de state dédié) — pas seulement l'écouteur Échap déjà connu,
+  mais tout futur minuteur/action globale du même genre.
+
+- **Un `time: null` déjà stocké se corrompait silencieusement en `time: 0` à chaque NOUVELLE
+  soumission dans le même classement, à cause de `Number(null) === 0` (alors que
+  `Number(undefined) === NaN`) — trouvé en testant le champ `platform` de bout en bout contre le
+  vrai serveur (`curl`), invisible à la relecture de code.** `normalizeEntry()`
+  (`shared/leaderboardSchema.js`) est réappliquée à CHAQUE entrée à CHAQUE écriture par design
+  (`normalizeList`, voir son commentaire "le classement guérit dès le premier chargement" —
+  fonctionnalité voulue, pas un oubli) : `routes/leaderboard.js` normalise l'entrée reçue PUIS la
+  repasse dans `normalizeList` avec le reste du jeu, `LeaderboardStore.submit()`/`mergeRemote()`
+  font de même sur des entrées DÉJÀ normalisées en mémoire. Une entrée sans temps stocke
+  `time: null` en sortie d'un premier passage — mais l'ancien code faisait
+  `Number(raw.time)` sans distinguer `null` d'`undefined` : au passage SUIVANT (déclenché par
+  n'importe quelle autre soumission dans le même jeu/circuit), `Number(null)` valait `0`, jugé
+  fini/valide (`Number.isFinite(0) && 0 >= 0`), et "pas de temps" devenait silencieusement
+  "0 seconde" (affiché "00:00.00" au lieu de "—" dans la colonne TIME). Un bug de longue date,
+  sans lien avec le travail en cours au moment où il a été trouvé (le champ `platform` ajouté
+  n'a jamais touché cette ligne) — juste révélé par un test de bout en bout contre le vrai
+  serveur plutôt qu'un appel direct isolé à `normalizeEntry()` (qui, appelée une seule fois,
+  masquait le problème). Corrigé en traitant `raw.time === null || raw.time === undefined`
+  À PART, avant tout `Number(...)`, pour que `normalizeEntry` soit réellement **idempotente**
+  (ré-appliquer la fonction à sa propre sortie ne doit jamais rien changer) — condition implicite
+  dont dépend tout le système de "re-normalisation systématique à chaque écriture", jusque-là
+  violée pour ce seul champ. Régression permanente : `npm run test:server`, section D (POST sans
+  `time`, puis un second POST dans le même jeu pour déclencher la ré-écriture, vérifie que le
+  premier reste `null`). **Règle** : toute fonction dont le code s'appuie sur la réapplication
+  répétée à ses propres sorties (migration "auto-guérissante", cache invalidé en le
+  recalculant...) doit être testée pour l'idempotence explicitement — un test qui ne l'appelle
+  qu'une fois ne peut pas révéler ce genre de piège, même avec une couverture par ailleurs large.

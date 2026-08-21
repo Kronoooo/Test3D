@@ -362,6 +362,21 @@ export class AudioManager {
     [80, 60, 45].forEach((f, i) => this._tone(f, 0.4, 'sawtooth', 0.14, 0.15 + i * 0.2));
   }
 
+  // --- SFX boss (Temple final, mode Aventure) — `bossRoar()` ci-dessus déjà générique,
+  // réutilisé tel quel à l'activation du boss ; ces deux-ci ont un grain "pierre/cristal" (plus
+  // de triangle/square, moins de sawtooth métallique) pour rester cohérent avec un golem de
+  // pierre plutôt que le colosse blindé du FPS, voir AdventureBoss.js.
+  bossHitAdventure() {
+    this._noiseHit(0.1, 0.13, 700, 'bandpass');
+    this._tone(220, 0.09, 'triangle', 0.09);
+  }
+
+  bossDeathAdventure() {
+    this._sweep(200, 40, 1.1, 'triangle', 0.2);
+    this._noiseHit(0.6, 0.16, 500, 'lowpass');
+    [523, 392, 261].forEach((f, i) => this._tone(f, 0.35, 'triangle', 0.12, 0.15 + i * 0.18));
+  }
+
   // --- SFX leaderboard arcade ---
   highScore() {
     [523, 659, 784, 1046, 1318].forEach((f, i) => this._tone(f, 0.16, 'square', 0.13, i * 0.09));

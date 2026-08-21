@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover" />
+  <!-- Jamais indexé/lié depuis le jeu (voir CLAUDE.md, "Panel admin") : ni robots ni lien
+       depuis index.html ne doivent exister — atteignable uniquement en connaissant l'URL. -->
+  <meta name="robots" content="noindex, nofollow" />
+  <title>Retro Adventure — Admin</title>
+  <link rel="stylesheet" href="/src/admin/admin.css" />
+</head>
+<body>
+  <div id="admin-app">
+    <!-- Écran de login : le seul état possible tant qu'aucun jeton valide n'est en mémoire
+         (voir src/admin/AdminApp.js) — jamais de panel affiché "en attendant" l'authentification. -->
+    <div id="admin-login-screen" class="admin-screen">
+      <div class="admin-login-box">
+        <h1 class="admin-title">LEADERBOARD ADMIN</h1>
+        <p id="admin-offline-notice" class="admin-notice hidden">
+          BACKEND INJOIGNABLE — le panel admin nécessite le serveur optionnel (voir docs/backend.md).
+        </p>
+        <form id="admin-login-form" autocomplete="off">
+          <label class="admin-field-label" for="admin-login-password">MOT DE PASSE</label>
+          <input
+            type="password"
+            id="admin-login-password"
+            class="admin-input"
+            autocomplete="current-password"
+            placeholder="••••••••"
+          />
+          <button type="submit" id="admin-login-submit" class="btn-secondary">SUBMIT</button>
+        </form>
+        <p id="admin-login-error" class="admin-error hidden"></p>
+      </div>
+    </div>
+
+    <!-- Panel principal : masqué tant que non authentifié (voir AdminApp._setAuthenticated). -->
+    <div id="admin-panel" class="admin-screen hidden">
+      <header class="admin-header">
+        <h1 class="admin-title">LEADERBOARD ADMIN</h1>
+        <button id="admin-logout-btn" class="btn-secondary admin-logout-btn">LOGOUT</button>
+      </header>
+
+      <div class="admin-toolbar">
+        <label class="admin-field-label" for="admin-game-select">JEU</label>
+        <select id="admin-game-select" class="admin-select"></select>
+      </div>
+
+      <div id="admin-stats" class="admin-stats"></div>
+
+      <div class="admin-filters">
+        <input
+          type="text"
+          id="admin-search-input"
+          class="admin-input admin-search"
+          placeholder="RECHERCHER UN PSEUDO..."
+          autocomplete="off"
+        />
+        <select id="admin-platform-filter" class="admin-select">
+          <option value="all">TOUTES PLATEFORMES</option>
+          <option value="desktop">🖥️ PC</option>
+          <option value="ios">🍎 iOS</option>
+          <option value="android">🤖 Android</option>
+          <option value="unknown">❔ Inconnue</option>
+        </select>
+        <select id="admin-sort-select" class="admin-select">
+          <option value="score-desc">SCORE ↓</option>
+          <option value="score-asc">SCORE ↑</option>
+          <option value="time-asc">TEMPS ↑</option>
+          <option value="time-desc">TEMPS ↓</option>
+          <option value="date-desc">DATE ↓ (récent)</option>
+          <option value="date-asc">DATE ↑ (ancien)</option>
+        </select>
+      </div>
+
+      <div class="admin-table-wrap">
+        <table class="admin-table">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>PLAYER</th>
+              <th>SCORE</th>
+              <th>TIME</th>
+              <th>PLATFORM</th>
+              <th>DATE</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="admin-table-body"></tbody>
+        </table>
+        <p id="admin-table-empty" class="admin-notice hidden">AUCUN SCORE</p>
+      </div>
+
+      <div class="admin-actions">
+        <button id="admin-export-btn" class="btn-secondary">EXPORT CSV</button>
+        <button id="admin-reset-game-btn" class="btn-secondary admin-danger-btn">RESET CE JEU</button>
+        <button id="admin-reset-all-btn" class="btn-secondary admin-danger-btn">RESET TOUS LES LEADERBOARDS</button>
+      </div>
+    </div>
+
+    <!-- Modale de confirmation générique — réutilisée pour suppression individuelle, reset
+         d'un jeu et reset global (voir AdminApp._confirm()), jamais un `confirm()` navigateur
+         (style incohérent avec le reste de la page + pas de saisie "RESET ALL" possible). -->
+    <div id="admin-confirm-overlay" class="admin-overlay hidden">
+      <div class="admin-confirm-box">
+        <p class="admin-confirm-warning">⚠️ ATTENTION</p>
+        <p id="admin-confirm-message" class="admin-confirm-message"></p>
+        <input
+          type="text"
+          id="admin-confirm-input"
+          class="admin-input hidden"
+          placeholder="RESET ALL"
+          autocomplete="off"
+        />
+        <div class="admin-confirm-buttons">
+          <button id="admin-confirm-cancel" class="btn-secondary">ANNULER</button>
+          <button id="admin-confirm-ok" class="btn-secondary admin-danger-btn">CONFIRMER LA SUPPRESSION</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <script type="module" src="/src/admin/AdminApp.js"></script>
+</body>
+</html>

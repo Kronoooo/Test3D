@@ -6,7 +6,11 @@ export class HUD {
     this.gemCountEl = document.getElementById('gem-count');
     this.gemTotalEl = document.getElementById('gem-total');
     this.checkpointEl = document.getElementById('hud-checkpoint');
+    this.crystalEl = document.getElementById('hud-crystal');
     this.messageEl = document.getElementById('hud-message');
+    this.bossBar = document.getElementById('adventure-boss-bar');
+    this.bossName = document.getElementById('adventure-boss-name');
+    this.bossFill = document.getElementById('adventure-boss-fill');
     this._messageTimer = null;
   }
 
@@ -23,6 +27,21 @@ export class HUD {
     this.gemCountEl.textContent = gameState.gems;
     this.gemTotalEl.textContent = gameState.totalGems;
     this.checkpointEl.textContent = `Checkpoint: ${gameState.currentCheckpointId === 0 ? 'Départ' : gameState.currentCheckpointId}`;
+    this.crystalEl.classList.toggle('hud-crystal-off', !gameState.hasCrystal);
+    this.crystalEl.classList.toggle('hud-crystal-on', gameState.hasCrystal);
+
+    // Barre de vie du boss (Temple final, voir AdventureBoss.js) — même patron que
+    // FPSHUD.update() (state.boss), affichée seulement pendant le combat réel (null tant qu'il
+    // est dormant ou déjà vaincu, voir AdventureMode.js).
+    if (gameState.boss) {
+      this.bossBar.classList.remove('hidden');
+      this.bossName.textContent = gameState.boss.name;
+      const pct = Math.max(0, Math.min(1, gameState.boss.health / gameState.boss.maxHealth));
+      this.bossFill.style.transform = `scaleX(${pct})`;
+      this.bossFill.classList.toggle('adventure-boss-fill-low', pct <= 0.3);
+    } else {
+      this.bossBar.classList.add('hidden');
+    }
   }
 
   showMessage(text) {

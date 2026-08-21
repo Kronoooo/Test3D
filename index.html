@@ -28,6 +28,19 @@
       </p>
     </div>
 
+    <!-- Carte de campagne AVENTURE (voir CLAUDE.md, "Mode Aventure (campagne)") : une carte
+         par niveau, peuplée en JS (main.js, `renderAdventureMap()`) depuis LevelManager.js +
+         AdventureSave.js (verrouillé/débloqué/terminé change selon la progression sauvegardée
+         — jamais codé en dur comme les 3 boutons circuit du karting, l'état est dynamique). -->
+    <div id="screen-adventure-map" class="screen hidden">
+      <h1 class="title-glow arcade-title">ADVENTURE</h1>
+      <p class="subtitle">Choisis un niveau</p>
+      <div id="adventure-map-levels" class="menu-buttons track-select-buttons"></div>
+      <div class="options-menu">
+        <button id="btn-adventure-map-back" class="btn-secondary">← RETOUR</button>
+      </div>
+    </div>
+
     <!-- Sous-menu KARTING : COURSE RAPIDE (choix du circuit) ou CHAMPIONNAT (3 courses) -->
     <div id="screen-karting-menu" class="screen hidden">
       <h1 class="title-glow arcade-title">KARTING</h1>
@@ -248,11 +261,21 @@
       <div class="hud-top-left">
         <div id="hud-lives">VIES: ❤❤❤</div>
         <div id="hud-gems">💎 <span id="gem-count">0</span> / <span id="gem-total">0</span></div>
+        <!-- Cristal de campagne (voir CLAUDE.md "Mode Aventure (campagne)") : icône DÉLIBÉRÉMENT
+             différente de 💎 (déjà utilisé ci-dessus pour les gemmes normales) pour ne jamais
+             confondre les deux compteurs à l'écran. -->
+        <div id="hud-crystal" class="hud-crystal-off">🔷 CRISTAL</div>
       </div>
       <div class="hud-top-right">
         <div id="hud-checkpoint">Checkpoint: Départ</div>
       </div>
       <div id="hud-message" class="hidden"></div>
+      <!-- Barre de vie du boss (Temple final, voir AdventureBoss.js) — même patron que
+           #fps-boss-bar, visible seulement pendant le combat réel. -->
+      <div id="adventure-boss-bar" class="hidden">
+        <div id="adventure-boss-name">BOSS</div>
+        <div class="adventure-boss-track"><div id="adventure-boss-fill"></div></div>
+      </div>
     </div>
 
     <!-- Ecran Game Over (aventure) -->
@@ -266,12 +289,18 @@
       </div>
     </div>
 
-    <!-- Ecran Victoire (aventure) -->
+    <!-- Ecran Victoire (aventure) — voir CLAUDE.md "Mode Aventure (campagne)" : titre/texte
+         adaptés dynamiquement (main.js) selon qu'il s'agit d'un niveau intermédiaire ou de la
+         fin de campagne complète. `btn-victory-next-level` masqué/affiché selon qu'un niveau
+         suivant existe. -->
     <div id="screen-victory" class="screen hidden">
-      <h1 class="title-glow victory">VICTOIRE !</h1>
+      <h1 class="title-glow victory" id="victory-title">VICTOIRE !</h1>
       <p id="victory-stats"></p>
+      <p id="victory-crystal" class="subtitle"></p>
       <div class="options-menu">
+        <button id="btn-victory-next-level" class="hidden">NIVEAU SUIVANT</button>
         <button id="btn-victory-leaderboard" class="btn-secondary">LEADERBOARD</button>
+        <button id="btn-victory-map" class="btn-secondary">CARTE DE CAMPAGNE</button>
         <button id="btn-menu">MENU PRINCIPAL</button>
       </div>
     </div>
@@ -457,12 +486,26 @@
     <div id="screen-leaderboard-select" class="screen hidden">
       <h1 class="title-glow arcade-title">LEADERBOARD</h1>
       <div class="menu-buttons">
-        <button id="btn-leaderboard-adventure">AVENTURE</button>
+        <button id="btn-leaderboard-adventure-open">AVENTURE</button>
         <button id="btn-leaderboard-karting-open">KARTING</button>
         <button id="btn-leaderboard-superhero">SUPER-HÉROS</button>
         <button id="btn-leaderboard-fps">FPS</button>
         <button id="btn-leaderboard-rhythm-open">RHYTHM</button>
         <button id="btn-leaderboard-select-back" class="btn-secondary">← RETOUR</button>
+      </div>
+    </div>
+
+    <!-- Sous-écran Leaderboard : un classement par niveau (voir CLAUDE.md, "Mode Aventure
+         (campagne)") — même patron EXACT que le sous-écran karting juste en dessous. -->
+    <div id="screen-leaderboard-adventure-select" class="screen hidden">
+      <h1 class="title-glow arcade-title">AVENTURE</h1>
+      <div class="menu-buttons">
+        <button id="btn-leaderboard-adventure-jungle">🌴 JUNGLE</button>
+        <button id="btn-leaderboard-adventure-sewers">☣️ ÉGOUTS</button>
+        <button id="btn-leaderboard-adventure-space">🚀 ESPACE</button>
+        <button id="btn-leaderboard-adventure-temple">💎 TEMPLE FINAL</button>
+        <button id="btn-leaderboard-adventure-any">🏆 ANY% (CAMPAGNE)</button>
+        <button id="btn-leaderboard-adventure-select-back" class="btn-secondary">← RETOUR</button>
       </div>
     </div>
 
@@ -509,7 +552,10 @@
       </div>
     </div>
 
-    <!-- Overlay "NEW HIGH SCORE" : saisie du pseudo (3-6 caractères) -->
+    <!-- Overlay "NEW HIGH SCORE" : saisie du pseudo (3-10 caractères). Un vrai <input> (pas
+         un <div> qui affiche du texte capturé au clavier global) : c'est ce qui le rend
+         focusable/tactile nativement et fait apparaître le clavier virtuel sur mobile quand
+         le joueur le sélectionne — voir CLAUDE.md, "Pièges connus". -->
     <div id="highscore-overlay" class="rebind-overlay hidden">
       <div class="highscore-box">
         <p class="highscore-title">NEW HIGH SCORE!</p>
@@ -520,8 +566,22 @@
         <span class="run-stat-label">SCORE</span>
         <p class="highscore-score" id="highscore-score-value">0</p>
         <p class="rebind-hint">ENTER YOUR NAME</p>
-        <div class="highscore-input" id="highscore-input">___</div>
-        <p class="rebind-hint highscore-small">A-Z 0-9 · ENTRÉE POUR VALIDER · RETOUR ARRIÈRE POUR EFFACER · ÉCHAP POUR ANNULER</p>
+        <form id="highscore-form" class="highscore-form" autocomplete="off">
+          <input
+            type="text"
+            id="highscore-input"
+            class="highscore-input"
+            autocomplete="nickname"
+            autocapitalize="characters"
+            autocorrect="off"
+            spellcheck="false"
+            enterkeyhint="done"
+            maxlength="10"
+            placeholder="___"
+          />
+          <button type="submit" id="highscore-submit" class="btn-secondary highscore-submit-btn" disabled>SUBMIT</button>
+        </form>
+        <p class="rebind-hint highscore-small">A-Z 0-9 · SUBMIT OU ENTRÉE POUR VALIDER · ÉCHAP POUR ANNULER</p>
       </div>
     </div>
 

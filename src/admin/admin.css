@@ -1,0 +1,303 @@
+/* Panel admin — réutilise la palette/les polices/les boutons (.btn-secondary) du jeu via cet
+   @import plutôt que de les dupliquer (voir CLAUDE.md, "Panel admin") : même identité visuelle
+   arcade, sans impacter le bundle JS du jeu (c'est un fichier CSS séparé, chargé uniquement par
+   admin.html — voir vite.config.js). Doit rester la toute première règle du fichier (règle CSS
+   pour @import). */
+@import '../style.css';
+
+body {
+  overflow: auto; /* le panel admin peut légitimement dépasser un écran (table longue) */
+}
+
+#admin-app {
+  min-height: 100vh;
+  padding: 1.5rem;
+  padding: calc(1.5rem + env(safe-area-inset-top, 0px)) calc(1.5rem + env(safe-area-inset-right, 0px))
+    calc(1.5rem + env(safe-area-inset-bottom, 0px)) calc(1.5rem + env(safe-area-inset-left, 0px));
+}
+
+.admin-screen.hidden {
+  display: none;
+}
+
+.admin-title {
+  font-size: 1.8rem;
+  letter-spacing: 0.15rem;
+  color: #ffd400;
+  text-shadow: 2px 2px 0 #7a5c00;
+}
+
+.admin-notice {
+  color: #ff5252;
+  border: 2px solid #ff5252;
+  padding: 0.6rem 1rem;
+  font-size: 0.85rem;
+  letter-spacing: 0.05rem;
+  max-width: 28rem;
+}
+
+.admin-error {
+  color: #ff5252;
+  font-size: 0.9rem;
+}
+
+/* --- Login --- */
+#admin-login-screen {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: calc(100vh - 3rem);
+}
+
+.admin-login-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1rem;
+  border: 3px solid #ffd400;
+  padding: 2.5rem 3rem;
+  background: rgba(10, 8, 16, 0.92);
+  max-width: 26rem;
+  width: 100%;
+}
+
+#admin-login-form {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.6rem;
+  width: 100%;
+}
+
+.admin-field-label {
+  font-size: 0.8rem;
+  letter-spacing: 0.1rem;
+  color: #8878b8;
+}
+
+.admin-input,
+.admin-select {
+  font-family: inherit;
+  font-size: 1.1rem;
+  padding: 0.6rem 0.8rem;
+  background: #201d38;
+  border: 2px solid #3a3560;
+  color: #fff;
+  outline: none;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.admin-input:focus,
+.admin-select:focus {
+  border-color: #ffd400;
+}
+
+/* Anti-double-tap-zoom + anti-zoom-auto iOS (font-size >= 16px) sur tous les champs du panel —
+   même précaution que index.html/style.css pour la saisie du pseudo (voir CLAUDE.md,
+   "Pièges connus"). Le panel admin est un vrai site desktop-first mais doit rester utilisable
+   au doigt (voir point 14 de la demande), pas seulement lisible. */
+.admin-input,
+.admin-select,
+button {
+  touch-action: manipulation;
+}
+
+/* --- Panel principal --- */
+.admin-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 1rem;
+  margin-bottom: 1.5rem;
+}
+
+.admin-logout-btn {
+  background: #3a3560;
+  box-shadow: 6px 6px 0 #1a1730;
+}
+
+.admin-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  margin-bottom: 1.2rem;
+}
+
+.admin-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  margin-bottom: 1.5rem;
+}
+
+.admin-stat-card {
+  border: 2px solid #3a3560;
+  background: rgba(255, 255, 255, 0.05);
+  padding: 0.8rem 1.2rem;
+  min-width: 9rem;
+}
+
+.admin-stat-label {
+  font-size: 0.75rem;
+  letter-spacing: 0.1rem;
+  color: #8878b8;
+}
+
+.admin-stat-value {
+  font-size: 1.6rem;
+  color: #4dffb8;
+  font-variant-numeric: tabular-nums;
+}
+
+.admin-stat-card-platforms {
+  min-width: 14rem;
+}
+
+.admin-platform-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.95rem;
+  padding: 0.15rem 0;
+}
+
+.admin-platform-row span:nth-child(2) {
+  flex: 1;
+  color: #cfc6ff;
+}
+
+.admin-platform-pct {
+  font-variant-numeric: tabular-nums;
+  color: #ffd400;
+}
+
+.admin-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.8rem;
+  margin-bottom: 1rem;
+}
+
+.admin-search {
+  flex: 1;
+  min-width: 12rem;
+}
+
+/* Table large : scroll horizontal DANS son propre conteneur plutôt que de laisser la page
+   déborder horizontalement (voir CLAUDE.md, style responsive du reste du projet). */
+.admin-table-wrap {
+  overflow-x: auto;
+  border: 2px solid #3a3560;
+  margin-bottom: 1.5rem;
+}
+
+.admin-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.95rem;
+  white-space: nowrap;
+}
+
+.admin-table th,
+.admin-table td {
+  padding: 0.5rem 0.8rem;
+  text-align: left;
+  border-bottom: 1px solid #2a2650;
+}
+
+.admin-table th {
+  color: #8878b8;
+  font-size: 0.75rem;
+  letter-spacing: 0.1rem;
+  font-weight: normal;
+}
+
+.admin-col-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.admin-delete-btn {
+  font-size: 1.1rem;
+  padding: 0.3rem 0.6rem;
+  background: transparent;
+  border: 2px solid #ff2d55;
+  box-shadow: none;
+  min-height: 2.4rem;
+  min-width: 2.4rem;
+}
+
+.admin-delete-btn:hover {
+  background: rgba(255, 45, 85, 0.25);
+}
+
+.admin-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+}
+
+.admin-danger-btn {
+  background: #ff2d55;
+  box-shadow: 6px 6px 0 #7a0018;
+}
+
+/* --- Modale de confirmation --- */
+.admin-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.8);
+  padding: 1rem;
+}
+
+.admin-overlay.hidden {
+  display: none;
+}
+
+.admin-confirm-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1rem;
+  border: 3px solid #ff5252;
+  padding: 2rem;
+  background: rgba(10, 8, 16, 0.96);
+  max-width: 28rem;
+  text-align: center;
+}
+
+.admin-confirm-warning {
+  font-size: 1.4rem;
+  color: #ff5252;
+  letter-spacing: 0.1rem;
+}
+
+.admin-confirm-message {
+  font-size: 0.95rem;
+  color: #cfc6ff;
+}
+
+.admin-confirm-buttons {
+  display: flex;
+  gap: 1rem;
+}
+
+@media (max-width: 640px) {
+  #admin-app {
+    padding: 1rem;
+  }
+  .admin-login-box {
+    padding: 1.8rem 1.5rem;
+  }
+  .admin-actions,
+  .admin-filters {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}

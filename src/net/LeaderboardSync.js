@@ -5,9 +5,10 @@
 // pour cette évolution. `localStorage` (via LeaderboardStore) reste la source de vérité
 // immédiate : toute opération réseau est en plus, jamais à la place.
 import { GAME_IDS } from '../game/Leaderboard.js';
+import { API_BASE_URL } from './apiBase.js';
 
 export class LeaderboardSync {
-  constructor(store, { fetchImpl = fetch, baseUrl = '/api/leaderboard', timeoutMs = 2500 } = {}) {
+  constructor(store, { fetchImpl = fetch, baseUrl = `${API_BASE_URL}/api/leaderboard`, timeoutMs = 2500 } = {}) {
     this.store = store;
     this._fetch = fetchImpl;
     this._baseUrl = baseUrl;
@@ -23,21 +24,21 @@ export class LeaderboardSync {
     return this.store.isHighScore(gameId, score);
   }
 
-  submit(gameId, name, score, time = null) {
-    const result = this.store.submit(gameId, name, score, time); // local d'abord, synchrone, jamais bloqué
-    this._pushRemote(gameId, name, score, time); // fire-and-forget : aucune exception ne remonte à l'appelant
+  submit(gameId, name, score, time = null, platform = 'unknown') {
+    const result = this.store.submit(gameId, name, score, time, platform); // local d'abord, synchrone, jamais bloqué
+    this._pushRemote(gameId, name, score, time, platform); // fire-and-forget : aucune exception ne remonte à l'appelant
     return result;
   }
 
   // --- Réseau, tout en arrière-plan, jamais visible de l'appelant en cas d'échec ---
-  async _pushRemote(gameId, name, score, time) {
+  async _pushRemote(gameId, name, score, time, platform) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this._timeoutMs);
     try {
       await this._fetch(`${this._baseUrl}/${gameId}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, score, time }),
+        body: JSON.stringify({ name, score, time, platform }),
         signal: controller.signal,
       });
     } catch {

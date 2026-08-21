@@ -5,7 +5,8 @@
 Cinq prototypes de jeu 3D jouables dans le navigateur, avec une direction artistique low-poly
 inspirée des jeux 3D PS1/N64 (brouillard, formes simples, ombres dures, pas de photoréalisme) :
 
-- **Mode Aventure** : platformer 3e personne — plateformes, précipices, ennemis, collectibles,
+- **Mode Aventure** : platformer 3e personne dans une jungle tropicale low-poly, avec un héros
+  original façon "bandicoot cartoon" — plateformes, précipices, ennemis, collectibles,
   checkpoints, zones de départ/arrivée.
 - **Mode Karting** : course arcade façon PS1 sur 3 circuits distincts (urbain/montagne/nocturne),
   mode championnat en 3 courses, 8 karts par course (joueur + 7 rivaux IA à personnalité), tours
@@ -129,12 +130,15 @@ et des missions de vol. En résumé :
 ## Gameplay
 
 ### Mode Aventure
-Marche, course, saut, attaque tournoyante, ramassage d'objets. Mort en tombant dans le vide ou en
-touchant un ennemi ; réapparition au dernier checkpoint. 3 vies ; à 0 vie, écran Game Over. Le
-niveau comprend plateformes à hauteurs variées, précipices, une plateforme mobile, une plateforme
-qui s'effondre, un passage secret, une zone bonus, 2 checkpoints, 10 gemmes, 2 ennemis
-patrouilleurs et 1 poursuiveur, avec un peu de décor (arbres, nuages) pour un environnement moins
-vide. Les attaques et collectes déclenchent un petit effet de particules et un son.
+Marche, course, saut, attaque tournoyante, ramassage d'objets — incarne un héros bandicoot
+cartoon original dans une jungle tropicale low-poly (voir CLAUDE.md, "Mode Aventure (jungle)").
+Mort en tombant dans le vide ou en touchant un ennemi ; réapparition au dernier checkpoint. 3
+vies ; à 0 vie, écran Game Over. Le niveau comprend plateformes à hauteurs variées (reskinnées en
+ruines moussues/planches de bois), précipices (dont un habillé en ravine avec rivière), une
+plateforme mobile, une plateforme qui s'effondre, un passage secret, une zone bonus, 2 checkpoints
+(totems de pierre), 12 gemmes, 2 ennemis patrouilleurs et 1 poursuiveur, un décor dense (arbres/
+palmiers/fougères/lianes/colonnes de ruine/lucioles ambiantes) avec un arrière-plan de collines
+lointaines. Les attaques et collectes déclenchent un petit effet de particules et un son.
 
 ### Mode Karting
 Un grand circuit (~560m) en boucle fermée, organisé en sections bien distinctes visuellement et

@@ -8,3 +8,9 @@ dist/
 .env
 server/.env
 server/data/*.json
+
+# Client : VITE_API_BASE_URL (voir docs/backend.md, "Déploiement à origines séparées") n'est pas
+# un secret (juste une URL publique de backend), mais `.env.local`/`.env.*.local` suivent la
+# convention Vite standard pour toute config locale qui ne doit jamais être commit.
+.env.local
+.env.*.local

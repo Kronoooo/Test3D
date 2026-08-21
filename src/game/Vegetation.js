@@ -175,3 +175,170 @@ export function addWaterfall(scene, x, y, z, width = 2, height = 4, rotationY = 
 
   return { mesh, pool, update: (dt) => { mesh.material.emissiveIntensity = 0.25 + Math.sin(performance.now() / 300) * 0.1; } };
 }
+
+// ============================================================================
+// Props "jungle" (mode Aventure, voir CLAUDE.md "Mode Aventure (jungle)") — même patron que
+// ci-dessus (InstancedMesh pour le répété en masse, mesh individuel sinon), avec de la
+// variation (échelle/rotation/teinte via `seed`) pour éviter l'effet copier-coller. Contrairement
+// aux fonctions ci-dessus (couleur brute, réutilisées telles quelles par karting/super-héros),
+// celles-ci acceptent un `material` DÉJÀ construit (texturé ou non) plutôt qu'une couleur : les
+// textures procédurales (voir JungleTextures.js) sont coûteuses à regénérer, donc construites
+// UNE fois par Level.js puis partagées entre tous les exemplaires d'un même prop.
+// ============================================================================
+
+// Fougères (frondes plates, contrairement aux fines lames de `scatterGrass`) — variété de sol
+// supplémentaire pour le premier plan de la jungle.
+export function scatterFerns(scene, positions, { seed = 3, perSpot = 3, radius = 1.6, color = 0x2f7a3a } = {}) {
+  const rand = seededRandom(seed);
+  const frondGeo = new THREE.ConeGeometry(0.16, 0.75, 4);
+  frondGeo.scale(1, 1, 0.22); // aplatie en "fronde" plutôt qu'un cône plein
+  const count = positions.length * perSpot;
+  const mesh = new THREE.InstancedMesh(frondGeo, mat(color), count);
+  mesh.castShadow = false;
+  mesh.receiveShadow = false;
+  const dummy = new THREE.Object3D();
+  let i = 0;
+  for (const p of positions) {
+    for (let k = 0; k < perSpot; k++) {
+      const angle = rand() * Math.PI * 2;
+      const dist = rand() * radius;
+      dummy.position.set(p.x + Math.cos(angle) * dist, p.y + 0.3, p.z + Math.sin(angle) * dist);
+      // Penchée vers l'extérieur (comme une vraie fronde qui part d'un point bas) + tournée
+      // pour pointer radialement plutôt que dans une direction commune.
+      dummy.rotation.set(Math.PI / 2.6, 0, -angle);
+      const s = 0.75 + rand() * 0.6;
+      dummy.scale.set(s, s, s * (0.8 + rand() * 0.5));
+      dummy.updateMatrix();
+      mesh.setMatrixAt(i++, dummy.matrix);
+    }
+  }
+  mesh.instanceMatrix.needsUpdate = true;
+  scene.add(mesh);
+  return mesh;
+}
+
+// Palmier (silhouette distincte de `addTree`/`addJungleTree` ci-dessous) : tronc légèrement
+// courbé (segments empilés avec un décalage cumulé) + éventail de frondes en haut.
+export function addPalmTree(scene, x, y, z, { scale = 1, trunkMaterial, frondColor = 0x2f8f4a, lean = 0.12, seed = 11 } = {}) {
+  const rand = seededRandom(seed);
+  const group = new THREE.Group();
+  const segCount = 5;
+  const segHeight = 0.9;
+  let cursor = new THREE.Vector3(0, 0, 0);
+  let tilt = 0;
+  const trunkMat = trunkMaterial || mat(0x8a6a3a);
+  for (let s = 0; s < segCount; s++) {
+    const seg = new THREE.Mesh(new THREE.CylinderGeometry(0.14 - s * 0.015, 0.16 - s * 0.015, segHeight, 7), trunkMat);
+    seg.geometry.translate(0, segHeight / 2, 0); // pivot en bas -> les segments s'empilent proprement même courbés
+    seg.position.copy(cursor);
+    seg.rotation.z = tilt;
+    seg.castShadow = true;
+    seg.receiveShadow = true;
+    group.add(seg);
+    tilt += lean * (0.6 + rand() * 0.8);
+    cursor = cursor.clone().add(new THREE.Vector3(Math.sin(tilt) * segHeight, Math.cos(tilt) * segHeight, 0));
+  }
+
+  const frondMat = mat(frondColor);
+  const frondCount = 7;
+  for (let f = 0; f < frondCount; f++) {
+    const a = (f / frondCount) * Math.PI * 2;
+    const frond = new THREE.Mesh(new THREE.ConeGeometry(0.22, 1.5, 3), frondMat);
+    frond.scale.set(1, 1, 0.18);
+    frond.position.copy(cursor);
+    frond.rotation.set(Math.PI / 2 - 0.5, 0, a);
+    frond.castShadow = true;
+    group.add(frond);
+  }
+
+  group.position.set(x, y, z);
+  group.scale.setScalar(scale);
+  scene.add(group);
+  return group;
+}
+
+// Arbre à large feuillage (2e silhouette d'arbre, distincte du `addTree` générique de Level.js) :
+// couronne en plusieurs icosahèdres superposés plutôt qu'un seul, pour une masse plus "pleine".
+export function addJungleTree(scene, x, y, z, { scale = 1, trunkMaterial, leafColor = 0x3a9450, seed = 13 } = {}) {
+  const rand = seededRandom(seed);
+  const group = new THREE.Group();
+  const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.3, 1.6, 7), trunkMaterial || mat(0x7a5a38));
+  trunk.position.y = 0.8;
+  trunk.castShadow = true;
+  trunk.receiveShadow = true;
+  group.add(trunk);
+
+  const blobCount = 3;
+  for (let b = 0; b < blobCount; b++) {
+    const r = 0.75 - b * 0.12;
+    const blob = new THREE.Mesh(new THREE.IcosahedronGeometry(r, 0), mat(leafColor));
+    blob.position.set((rand() - 0.5) * 0.5, 1.55 + b * 0.35 + r * 0.3, (rand() - 0.5) * 0.5);
+    blob.castShadow = true;
+    group.add(blob);
+  }
+
+  group.position.set(x, y, z);
+  group.scale.setScalar(scale);
+  scene.add(group);
+  return group;
+}
+
+// Liane suspendue : chaîne de segments fins, chacun ENFANT du précédent (suit sa courbe),
+// dérive légèrement pour un tombé naturel plutôt qu'une ligne droite.
+export function addLiana(scene, x, y, z, { height = 3, seed = 17 } = {}) {
+  const rand = seededRandom(seed);
+  const mat2 = mat(0x2f6a35);
+  const segCount = 4;
+  const segLen = height / segCount;
+  const root = new THREE.Group();
+  root.position.set(x, y, z);
+  let parent = root;
+  for (let s = 0; s < segCount; s++) {
+    const seg = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.02, segLen, 5), mat2);
+    seg.geometry.translate(0, -segLen / 2, 0);
+    seg.position.set(0, s === 0 ? 0 : -segLen, 0);
+    seg.rotation.z = (rand() - 0.5) * 0.3;
+    seg.castShadow = true;
+    parent.add(seg);
+    parent = seg;
+  }
+  scene.add(root);
+  return root;
+}
+
+// Tronc couché (décor, ou réutilisable en habillage visuel d'un pont existant — voir Level.js).
+export function addFallenLog(scene, x, y, z, { length = 3, radius = 0.32, rotationY = 0, material } = {}) {
+  const log = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius * 0.9, length, 8), material || mat(0x7a5a38));
+  log.rotation.z = Math.PI / 2;
+  log.rotation.y = rotationY;
+  log.position.set(x, y + radius, z);
+  log.castShadow = true;
+  log.receiveShadow = true;
+  scene.add(log);
+  return log;
+}
+
+// Colonne de ruine (pierre taillée, éventuellement "brisée" — sommet incliné) : plusieurs
+// tambours empilés, comme une vraie colonne antique plutôt qu'un simple cylindre unique.
+export function addRuinPillar(scene, x, y, z, { height = 2.4, radius = 0.3, broken = false, material, seed = 19 } = {}) {
+  const rand = seededRandom(seed);
+  const group = new THREE.Group();
+  const drumCount = Math.max(2, Math.round(height / 0.6));
+  const drumHeight = height / drumCount;
+  const stoneMat = material || mat(0x9a9284);
+  for (let d = 0; d < drumCount; d++) {
+    const isTop = d === drumCount - 1;
+    const drum = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, drumHeight * 0.96, 8), stoneMat);
+    drum.position.y = d * drumHeight + drumHeight / 2;
+    if (isTop && broken) {
+      drum.rotation.z = 0.25 + rand() * 0.15;
+      drum.position.y -= drumHeight * 0.15;
+    }
+    drum.castShadow = true;
+    drum.receiveShadow = true;
+    group.add(drum);
+  }
+  group.position.set(x, y, z);
+  scene.add(group);
+  return group;
+}

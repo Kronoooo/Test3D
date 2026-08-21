@@ -26,6 +26,15 @@ html, body {
   image-rendering: pixelated;
 }
 
+/* `manipulation` (pas `none`) : autorise le tap/drag normal (le mode Rythme, dont le
+   joystick/la zone caméra sont désactivés — voir MobileControls.js `disableJoystick`/
+   `disableCameraZone` — laisse une grande zone de canvas nue au-dessus des 4 boutons de
+   lane, sans protection sinon) tout en supprimant le double-tap-zoom natif du navigateur.
+   Scopé au mobile seul : aucun changement desktop (le tactile n'existe pas). */
+html[data-mobile="true"] #game-canvas {
+  touch-action: manipulation;
+}
+
 .screen {
   position: absolute;
   inset: 0;
@@ -239,6 +248,13 @@ button:active {
   color: #ffd400;
   font-size: 1.6rem;
   letter-spacing: 0.1rem;
+  /* Défilable + `safe center` (dégrade en simple `center` là où non supporté, voir la
+     déclaration précédente : jamais qu'une seule gagne, la cascade retient la dernière valide)
+     : sur mobile, le clavier virtuel réduit le viewport visuel — sans ça le haut du contenu
+     (ex. le champ pseudo du "NEW HIGH SCORE", voir CLAUDE.md) pourrait être rogné sans aucun
+     moyen d'atteindre le bouton SUBMIT. */
+  overflow-y: auto;
+  justify-content: safe center;
 }
 
 .rebind-hint {
@@ -480,6 +496,19 @@ button:active {
 
 #hud-lives {
   color: #ff2d55;
+}
+
+/* Cristal de campagne (voir CLAUDE.md "Mode Aventure (campagne)") — grisé/atténué tant qu'il
+   n'est pas récupéré, franc et lumineux une fois obtenu (même logique que la coloration
+   or/blanc du gemTotal, mais sur un élément dédié pour ne jamais se confondre avec le
+   compteur de gemmes normales juste au-dessus). */
+.hud-crystal-off {
+  color: #5a6a72;
+  opacity: 0.6;
+}
+.hud-crystal-on {
+  color: #4dffe0;
+  text-shadow: 0 0 8px rgba(77, 255, 224, 0.7);
 }
 
 #hud-message {
@@ -732,6 +761,46 @@ button:active {
   animation: pulse 0.3s infinite alternate;
 }
 
+/* --- Barre de vie du boss (mode Aventure, Temple final) — même patron que #fps-boss-bar --- */
+#adventure-boss-bar {
+  position: absolute;
+  top: 1.2rem;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.3rem;
+  width: 28rem;
+  max-width: 80vw;
+}
+
+#adventure-boss-name {
+  font-size: 1rem;
+  letter-spacing: 0.2rem;
+  color: #4dffe0;
+}
+
+.adventure-boss-track {
+  width: 100%;
+  height: 0.9rem;
+  background: rgba(0, 0, 0, 0.55);
+  border: 2px solid #4dffe0;
+}
+
+#adventure-boss-fill {
+  height: 100%;
+  width: 100%;
+  background: #25c9a0;
+  transform-origin: left;
+  transition: transform 0.15s linear;
+}
+
+#adventure-boss-fill.adventure-boss-fill-low {
+  background: #ff4020;
+  animation: pulse 0.3s infinite alternate;
+}
+
 /* --- Leaderboard arcade --- */
 .arcade-title {
   font-size: 3.2rem;
@@ -834,6 +903,18 @@ button:active {
 
 .leaderboard-name {
   text-align: left;
+  display: flex;
+  align-items: baseline;
+  gap: 0.4rem;
+  min-width: 0; /* item de grille à 1fr : sans ça un contenu large ne peut pas rétrécir sous sa taille intrinsèque */
+  overflow: hidden;
+}
+
+/* Voir src/ui/PlatformIcons.js — inséré dans la cellule PLAYER plutôt qu'en 5e colonne de
+   grille, pour ne jamais serrer l'affichage sur mobile étroit (voir CLAUDE.md). */
+.platform-badge {
+  flex: none;
+  font-size: 0.95em;
 }
 
 .leaderboard-time {
@@ -934,19 +1015,58 @@ button:active {
   text-shadow: 2px 2px 0 #7a5c00;
 }
 
+.highscore-form {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.8rem;
+}
+
+/* Un vrai <input> (pas un <div> qui ne fait qu'afficher du texte) stylé pour garder
+   exactement le look "borne d'arcade" du <div> qu'il remplace. Détails mobile :
+   - `font-size` >= 16px (2.2rem = 35px) : sous ce seuil, iOS Safari zoome automatiquement
+     la page au focus d'un champ texte — voir CLAUDE.md, "Pièges connus".
+   - `-webkit-appearance`/`appearance: none` + `border-radius: 0` : neutralise le style natif
+     iOS (fond blanc arrondi, ombre interne) qui casserait sinon ce look.
+   - `text-transform: uppercase` : retour visuel immédiat pendant la frappe, la valeur réelle
+     est mise en majuscules par LeaderboardUI.js (_onInput), cette règle est cosmétique. */
 .highscore-input {
+  font-family: inherit;
   font-size: 2.2rem;
   letter-spacing: 0.6rem;
+  text-align: center;
+  text-transform: uppercase;
   color: #fff;
   background: #201d38;
   border: 3px solid #ffd400;
   padding: 0.4rem 1.2rem;
   min-width: 8rem;
+  max-width: 100%;
+  outline: none;
+  caret-color: #ffd400;
+  -webkit-appearance: none;
+  appearance: none;
+  border-radius: 0;
 }
 
 .highscore-input.highscore-input-ready {
   border-color: #4dffb8;
   color: #4dffb8;
+}
+
+.highscore-submit-btn {
+  font-size: 1.1rem;
+  padding: 0.6rem 2rem;
+}
+
+.highscore-submit-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+  filter: grayscale(0.6);
+}
+.highscore-submit-btn:disabled:hover {
+  transform: none;
+  box-shadow: 6px 6px 0 #10306e;
 }
 
 .highscore-small {
@@ -1356,6 +1476,16 @@ html[data-mobile="true"] button:not(.mobile-touch-btn):not(.mobile-pause-btn) {
 html[data-mobile="true"] .controls-key-btn {
   min-height: 3rem;
   min-width: 7rem;
+}
+
+/* Champ de saisie du pseudo (overlay "NEW HIGH SCORE", voir index.html/LeaderboardUI.js) :
+   un vrai <input>, pas couvert par la règle `button` ci-dessus — même traitement
+   anti-double-tap-zoom que le reste de l'interface mobile (voir CLAUDE.md,
+   "BUG MOBILE — DOUBLE-TAP QUI DÉCLENCHE LE ZOOM"), cible agrandie pour rester facile à
+   toucher précisément. */
+html[data-mobile="true"] .highscore-input {
+  touch-action: manipulation;
+  min-height: 3.2rem;
 }
 
 html[data-mobile="true"] body {

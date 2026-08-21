@@ -69,11 +69,13 @@ export class LeaderboardStore {
     return score > list[list.length - 1].score;
   }
 
-  // `time` (secondes, optionnel) : voir normalizeEntry pour le format stocké.
-  submit(gameId, name, score, time = null) {
+  // `time` (secondes, optionnel) : voir normalizeEntry pour le format stocké. `platform`
+  // (voir shared/leaderboardSchema.js PLATFORMS) : détectée par DeviceManager.detectPlatform(),
+  // jamais choisie par le joueur — 'unknown' par défaut si l'appelant ne la fournit pas.
+  submit(gameId, name, score, time = null, platform = 'unknown') {
     if (!GAME_IDS.includes(gameId)) return this.getTop(gameId);
     const list = this.getTop(gameId);
-    list.push({ name, score, time, date: Date.now() });
+    list.push({ name, score, time, date: Date.now(), platform });
     this.data[gameId] = normalizeList(list);
     this._save();
     return this.data[gameId];

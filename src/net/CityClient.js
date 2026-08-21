@@ -4,8 +4,13 @@
 // blocage. `fetchCityData()` est la SEULE fonction async de ce fichier : main.js l'attend
 // avant de construire SuperHeroMode (voir startSuperHero()), qui reste lui 100% synchrone.
 import { generateCityData, isValidCityData, DEFAULT_CITY_SEED } from '../../shared/cityGenerator.js';
+import { API_BASE_URL } from './apiBase.js';
 
-export async function fetchCityData({ fetchImpl = fetch, timeoutMs = 2500, baseUrl = '/api/levels/superhero' } = {}) {
+export async function fetchCityData({
+  fetchImpl = fetch,
+  timeoutMs = 2500,
+  baseUrl = `${API_BASE_URL}/api/levels/superhero`,
+} = {}) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {

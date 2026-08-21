@@ -12,6 +12,9 @@ import { AudioMenu } from './ui/AudioMenu.js';
 import { InputDebug } from './ui/InputDebug.js';
 import { AudioManager } from './audio/AudioManager.js';
 import { AdventureMode } from './modes/adventure/AdventureMode.js';
+import { LEVEL_ORDER, LEVELS, nextLevelId } from './modes/adventure/LevelManager.js';
+import { CampaignManager } from './modes/adventure/CampaignManager.js';
+import * as AdventureSave from './game/AdventureSave.js';
 import { KartingMode } from './modes/karting/KartingMode.js';
 import { TRACK_ORDER } from './modes/karting/TrackManager.js';
 import { ChampionshipManager } from './modes/karting/ChampionshipManager.js';
@@ -99,6 +102,7 @@ function getRunElapsedSeconds() {
 const App = {
   MENU: 'menu',
   ADVENTURE: 'adventure',
+  ADVENTURE_MAP: 'adventure-map',
   KARTING: 'karting',
   KARTING_MENU: 'karting-menu',
   KARTING_TRACK_SELECT: 'karting-track-select',
@@ -128,6 +132,7 @@ const screens = {
   gameover: document.getElementById('screen-gameover'),
   victory: document.getElementById('screen-victory'),
   raceResults: document.getElementById('screen-race-results'),
+  adventureMap: document.getElementById('screen-adventure-map'),
   kartingMenu: document.getElementById('screen-karting-menu'),
   kartingTrackSelect: document.getElementById('screen-karting-track-select'),
   raceComplete: document.getElementById('screen-race-complete'),
@@ -141,6 +146,7 @@ const screens = {
   rhythmResults: document.getElementById('screen-rhythm-results'),
   rhythmGameover: document.getElementById('screen-rhythm-gameover'),
   leaderboardSelect: document.getElementById('screen-leaderboard-select'),
+  leaderboardAdventureSelect: document.getElementById('screen-leaderboard-adventure-select'),
   leaderboardKartingSelect: document.getElementById('screen-leaderboard-karting-select'),
   leaderboardRhythmSelect: document.getElementById('screen-leaderboard-rhythm-select'),
   leaderboardRhythmDifficulty: document.getElementById('screen-leaderboard-rhythm-difficulty'),
@@ -257,29 +263,122 @@ function maybeOfferHighScore(gameId, score, timeSeconds) {
   }
 }
 
+// --- Campagne Aventure (voir CLAUDE.md, "Mode Aventure (campagne)") ---
+// `currentAdventureLevelId`/`currentCampaign` au niveau module, même rôle EXACT que
+// `currentKartingTrackId`/`currentChampionship` (voir plus bas) : c'est ce qui permet à
+// RESTART/pause de relancer le BON niveau. Contrairement au championnat karting (jamais
+// persisté, abandonné à tout retour au menu), la progression de campagne elle-même est
+// persistée en continu par `AdventureSave` (voir CampaignManager.recordLevelComplete) — SEUL
+// `currentCampaign` (le chrono Any% de CETTE traversée, voir CampaignManager.js) est perdu si
+// la page est rechargée en cours de route, comme n'importe quel autre état "de session".
+let currentAdventureLevelId = 'jungle';
+let currentCampaign = null;
+
+function computeAdventureAnyScore(timeSeconds) {
+  // Même patron que computeKartingScore (asymptotique, favorise un temps total plus court) —
+  // voir CLAUDE.md, "Score et leaderboard arcade".
+  return Math.max(0, Math.round(100000 / (timeSeconds + 1)));
+}
+
+// Une carte par niveau (`LEVEL_ORDER`), état (verrouillé/débloqué/terminé/cristal) lu depuis
+// `AdventureSave.loadProgress()` à CHAQUE ouverture — jamais mis en cache, pour refléter la
+// progression réelle même après un rechargement de page. `temple` a une règle de
+// déverrouillage différente des 3 premiers niveaux (les 3 cristaux, pas la simple complétion
+// séquentielle — voir CLAUDE.md).
+function renderAdventureMap() {
+  const progress = AdventureSave.loadProgress();
+  const container = document.getElementById('adventure-map-levels');
+  container.innerHTML = '';
+  for (const levelId of LEVEL_ORDER) {
+    const def = LEVELS[levelId];
+    const unlocked = def.requiresAllCrystals ? progress.crystals.length >= 3 : progress.unlockedLevels.includes(levelId);
+    const completed = progress.completedLevels.includes(levelId);
+    const hasCrystal = progress.crystals.includes(levelId);
+
+    const btn = document.createElement('button');
+    btn.className = 'track-select-btn';
+    btn.disabled = !unlocked;
+    if (!unlocked) btn.classList.add('btn-secondary');
+
+    const name = document.createElement('span');
+    name.className = 'track-select-name';
+    name.textContent = `${def.icon} ${def.label}`;
+    const sub = document.createElement('span');
+    sub.className = 'track-select-subtitle';
+    if (!unlocked) {
+      sub.textContent = def.requiresAllCrystals ? `🔒 Nécessite les 3 cristaux (${progress.crystals.length}/3)` : '🔒 Verrouillé';
+    } else if (completed) {
+      sub.textContent = hasCrystal ? '✓ Terminé — 💎 cristal récupéré' : '✓ Terminé — rejouer pour le cristal';
+    } else {
+      sub.textContent = 'Disponible';
+    }
+    btn.append(name, sub);
+    if (unlocked) btn.addEventListener('click', () => startAdventure(levelId, currentCampaign || (currentCampaign = new CampaignManager())));
+    container.appendChild(btn);
+  }
+}
+
+function openAdventureMap() {
+  renderAdventureMap();
+  hideAllScreens();
+  screens.adventureMap.classList.remove('hidden');
+  appState = App.ADVENTURE_MAP;
+}
+
 // --- Lancement du mode Aventure ---
-function startAdventure() {
+function startAdventure(levelId = currentAdventureLevelId, campaign = currentCampaign) {
   disposeActiveMode();
   hideAllScreens();
   startRunTimer();
   document.documentElement.dataset.inGame = 'true'; // voir #mobile-rotate-hint, style.css
 
-  activeMode = new AdventureMode({ camera, canvas, input, audio, hud });
+  currentAdventureLevelId = levelId;
+  currentCampaign = campaign;
+
+  activeMode = new AdventureMode({ camera, canvas, input, audio, hud, levelId, campaignContext: campaign });
   mobileControls.showForMode('adventure', activeMode);
   activeMode.onGameOver = ({ gems, totalGems }) => {
     hideAllScreens();
     const { score } = computeAdventureScore(gems, false, getRunElapsedSeconds());
     document.getElementById('gameover-stats').textContent = `Gemmes récupérées : ${gems} / ${totalGems} — Score : ${score}`;
     screens.gameover.classList.remove('hidden');
-    maybeOfferHighScore('adventure', score, null);
+    maybeOfferHighScore(`adventure-${levelId}`, score, null);
   };
-  activeMode.onVictory = ({ gems, totalGems }) => {
+  activeMode.onVictory = ({ gems, totalGems, hasCrystal }) => {
     hideAllScreens();
-    const { score, time } = computeAdventureScore(gems, true, getRunElapsedSeconds());
+    const time = getRunElapsedSeconds();
+    const { score } = computeAdventureScore(gems, true, time);
+    const gameId = `adventure-${levelId}`;
+
+    // Capturé AVANT `recordLevelComplete` (qui persiste immédiatement, voir AdventureSave) pour
+    // détecter la transition EXACTE "2 -> 3 cristaux" — sans ça, `summary.allCrystals` resterait
+    // vrai pour toujours après coup et l'annonce "TEMPLE DÉBLOQUÉ" réapparaîtrait à chaque
+    // rejeu d'un niveau déjà terminé, voir CLAUDE.md "Mode Aventure (campagne)".
+    const hadAllCrystalsBefore = AdventureSave.loadProgress().crystals.length >= 3;
+    const summary = campaign.recordLevelComplete(levelId, { gems, totalGems, time, hasCrystalReward: hasCrystal });
+    const justUnlockedFinal = !hadAllCrystalsBefore && summary.allCrystals;
+
     document.getElementById('victory-stats').textContent =
       `Gemmes récupérées : ${gems} / ${totalGems} — Temps : ${formatTime(time)} — Score : ${score}`;
+    document.getElementById('victory-crystal').textContent = justUnlockedFinal
+      ? '💎 Cristal récupéré ! — 🔓 TOUS LES CRISTAUX RÉUNIS : LE TEMPLE FINAL EST OUVERT !'
+      : hasCrystal
+        ? '💎 Cristal récupéré !'
+        : '';
+    document.getElementById('victory-title').textContent = summary.nextLevelId ? 'NIVEAU TERMINÉ !' : 'ADVENTURE COMPLETE !';
+    document.getElementById('btn-victory-next-level').classList.toggle('hidden', !summary.nextLevelId);
     screens.victory.classList.remove('hidden');
-    maybeOfferHighScore('adventure', score, time);
+
+    maybeOfferHighScore(gameId, score, time);
+
+    if (!summary.nextLevelId) {
+      // Plus de niveau suivant = campagne terminée : le boss du Temple vient d'être vaincu
+      // (voir AdventureMode.js — un niveau à boss ne déclenche `onVictory` QUE sur sa mort,
+      // jamais via une simple zone au sol, voir TempleLevel.js/AdventureBoss.js).
+      AdventureSave.markBossDefeated();
+      const campaignScore = computeAdventureAnyScore(campaign.campaignElapsedSeconds);
+      maybeOfferHighScore('adventure-any', campaignScore, campaign.campaignElapsedSeconds);
+    }
   };
 
   appState = App.ADVENTURE;
@@ -521,7 +620,22 @@ function renderRaceResults(results) {
 }
 
 // --- Boutons : menu principal ---
-document.getElementById('btn-mode-adventure').addEventListener('click', startAdventure);
+document.getElementById('btn-mode-adventure').addEventListener('click', openAdventureMap);
+document.getElementById('btn-adventure-map-back').addEventListener('click', () => {
+  hideAllScreens();
+  screens.menu.classList.remove('hidden');
+  appState = App.MENU;
+});
+document.getElementById('btn-victory-next-level').addEventListener('click', () => {
+  const next = nextLevelId(currentAdventureLevelId);
+  if (next) startAdventure(next, currentCampaign);
+});
+document.getElementById('btn-victory-map').addEventListener('click', () => {
+  disposeActiveMode();
+  audio.stopMusic();
+  document.documentElement.dataset.inGame = 'false';
+  openAdventureMap();
+});
 document.getElementById('btn-mode-karting').addEventListener('click', openKartingMenu);
 document.getElementById('btn-mode-superhero').addEventListener('click', startSuperHero);
 document.getElementById('btn-mode-fps').addEventListener('click', startFPS);
@@ -628,11 +742,11 @@ let leaderboardListBackTarget = 'select'; // 'select' | 'menu' | 'pause'
 // openLeaderboardList ci-dessous).
 let leaderboardCurrentGameId = null;
 
-// Karting n'est pas dans cette table : le classement karting est par circuit
-// (`karting-${currentKartingTrackId}`, voir CLAUDE.md section Karting) et donc calculé au point
-// d'appel plutôt que via une table statique appState -> gameId.
+// Ni Karting ni Aventure ne sont dans cette table : leurs classements sont respectivement par
+// circuit (`karting-${currentKartingTrackId}`) et par niveau (`adventure-${currentAdventureLevelId}`,
+// voir CLAUDE.md "Mode Aventure (campagne)") — calculés au point d'appel plutôt que via une
+// table statique appState -> gameId.
 const APP_STATE_TO_GAME_ID = {
-  [App.ADVENTURE]: 'adventure',
   [App.SUPERHERO]: 'superhero',
   [App.FPS]: 'fps',
 };
@@ -648,6 +762,14 @@ function openLeaderboardSelect() {
 function openKartingLeaderboardSelect() {
   hideAllScreens();
   screens.leaderboardKartingSelect.classList.remove('hidden');
+  appState = App.LEADERBOARD_SELECT;
+}
+
+// Sous-écran du leaderboard Aventure : un classement par niveau (voir CLAUDE.md, "Mode
+// Aventure (campagne)") — même patron EXACT que openKartingLeaderboardSelect() ci-dessus.
+function openAdventureLeaderboardSelect() {
+  hideAllScreens();
+  screens.leaderboardAdventureSelect.classList.remove('hidden');
   appState = App.LEADERBOARD_SELECT;
 }
 
@@ -685,20 +807,22 @@ function returnToPauseScreen() {
 // laissée non nettoyée — voir CLAUDE.md, section Leaderboard / Pièges connus pour le bug que
 // ça corrige (scène et musique orphelines après LEADERBOARD -> ← RETOUR).
 document.getElementById('btn-leaderboard-select-back').addEventListener('click', goToMenu);
+document.getElementById('btn-leaderboard-adventure-open').addEventListener('click', openAdventureLeaderboardSelect);
+document.getElementById('btn-leaderboard-adventure-select-back').addEventListener('click', openLeaderboardSelect);
 document.getElementById('btn-leaderboard-karting-open').addEventListener('click', openKartingLeaderboardSelect);
 document.getElementById('btn-leaderboard-karting-select-back').addEventListener('click', openLeaderboardSelect);
 for (const gameId of GAME_IDS) {
   // Les ids `rhythm-*` sont générés dynamiquement depuis SONGS (voir shared/rhythmSongs.js)
   // et n'ont donc PAS de bouton statique `btn-leaderboard-<gameId>` dans le DOM (contrairement
-  // à karting, dont les 3 circuits sont fixes) — leur entrée passe par
+  // à karting/aventure, dont les niveaux/circuits sont fixes) — leur entrée passe par
   // openRhythmLeaderboardSelect()/openRhythmLeaderboardDifficulty() ci-dessous, peuplées en
   // JS. Sans cette exclusion, `getElementById(...)` renverrait `null` pour chacun d'eux et
   // `.addEventListener` sur `null` ferait planter tout ce script au chargement.
   if (gameId.startsWith('rhythm-')) continue;
-  // Les 3 classements karting vivent dans le sous-écran dédié (voir
-  // openKartingLeaderboardSelect ci-dessus) : leur "← RETOUR" doit y ramener, pas à l'écran
-  // de sélection principal.
-  const backTarget = gameId.startsWith('karting-') ? 'karting-select' : 'select';
+  // Les classements karting/aventure vivent chacun dans leur sous-écran dédié (voir
+  // openKartingLeaderboardSelect/openAdventureLeaderboardSelect ci-dessus) : leur "← RETOUR"
+  // doit y ramener, pas à l'écran de sélection principal.
+  const backTarget = gameId.startsWith('karting-') ? 'karting-select' : gameId.startsWith('adventure-') ? 'adventure-select' : 'select';
   document.getElementById(`btn-leaderboard-${gameId}`).addEventListener('click', () => openLeaderboardList(gameId, backTarget));
 }
 
@@ -743,13 +867,14 @@ for (const difficulty of DIFFICULTIES) {
 document.getElementById('btn-leaderboard-list-back').addEventListener('click', () => {
   if (leaderboardListBackTarget === 'select') openLeaderboardSelect();
   else if (leaderboardListBackTarget === 'karting-select') openKartingLeaderboardSelect();
+  else if (leaderboardListBackTarget === 'adventure-select') openAdventureLeaderboardSelect();
   else if (leaderboardListBackTarget === 'rhythm-difficulty-select') openRhythmLeaderboardDifficulty(leaderboardRhythmSongId);
   else if (leaderboardListBackTarget === 'pause') returnToPauseScreen();
   else goToMenu();
 });
 
-document.getElementById('btn-gameover-leaderboard').addEventListener('click', () => openLeaderboardList('adventure', 'menu'));
-document.getElementById('btn-victory-leaderboard').addEventListener('click', () => openLeaderboardList('adventure', 'menu'));
+document.getElementById('btn-gameover-leaderboard').addEventListener('click', () => openLeaderboardList(`adventure-${currentAdventureLevelId}`, 'menu'));
+document.getElementById('btn-victory-leaderboard').addEventListener('click', () => openLeaderboardList(`adventure-${currentAdventureLevelId}`, 'menu'));
 document.getElementById('btn-race-leaderboard').addEventListener('click', () => openLeaderboardList(`karting-${currentKartingTrackId}`, 'menu'));
 document.getElementById('btn-hero-failed-leaderboard').addEventListener('click', () => openLeaderboardList('superhero', 'menu'));
 document.getElementById('btn-hero-complete-leaderboard').addEventListener('click', () => openLeaderboardList('superhero', 'menu'));
@@ -764,14 +889,20 @@ document.getElementById('btn-pause-leaderboard').addEventListener('click', () =>
   const gameId =
     pausedAppState === App.KARTING
       ? `karting-${currentKartingTrackId}`
+      : pausedAppState === App.ADVENTURE
+      ? `adventure-${currentAdventureLevelId}`
       : pausedAppState === App.RHYTHM
       ? rhythmGameId(currentRhythmSongId, currentRhythmDifficulty)
-      : APP_STATE_TO_GAME_ID[pausedAppState] || 'adventure';
+      : APP_STATE_TO_GAME_ID[pausedAppState] || `adventure-${currentAdventureLevelId}`;
   openLeaderboardList(gameId, 'pause');
 });
 
 // --- Boutons : fin de partie (aventure) ---
-document.getElementById('btn-retry').addEventListener('click', startAdventure);
+// `() => startAdventure()`, PAS `startAdventure` directement : addEventListener passerait
+// l'objet Event du clic en 1er argument, qui écraserait le défaut `levelId =
+// currentAdventureLevelId` (piège introduit par l'ajout de paramètres à cette fonction pour la
+// campagne — voir CLAUDE.md, même précaution déjà appliquée à btn-race-retry ci-dessous).
+document.getElementById('btn-retry').addEventListener('click', () => startAdventure());
 document.getElementById('btn-gameover-menu').addEventListener('click', goToMenu);
 document.getElementById('btn-menu').addEventListener('click', goToMenu);
 
@@ -944,8 +1075,14 @@ function animate() {
   const dt = Math.min(clock.getDelta(), 0.05);
 
   // Touche R : maintien pendant le jeu, déclenchement immédiat (une pression) depuis la
-  // pause — voir CLAUDE.md, "Recommencer (R)".
-  if (appState === App.PAUSE) {
+  // pause — voir CLAUDE.md, "Recommencer (R)". `appState` reste sur le mode en cours (pas de
+  // App.GAMEOVER dédié) pendant l'écran de fin ET l'overlay "NEW HIGH SCORE" qui peut suivre
+  // (voir LeaderboardUI.js) : sans la garde `leaderboardUI.isActive` ci-dessous, un pseudo
+  // contenant R maintenu (ex. taper "RRR") pourrait redémarrer la partie en plein milieu de
+  // la saisie, avant même d'avoir pu enregistrer le score — voir CLAUDE.md, "Pièges connus".
+  if (leaderboardUI.isActive) {
+    resetRestartHold();
+  } else if (appState === App.PAUSE) {
     if (input.consume('restart')) restartCurrentMode(pausedAppState);
   } else if (
     appState === App.ADVENTURE ||

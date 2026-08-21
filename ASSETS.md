@@ -30,11 +30,12 @@ jour (licence CC0/domaine public/redistribution explicitement autorisée uniquem
 
 | Catégorie | Origine | Fichier(s) |
 |---|---|---|
-| Personnage, ennemis | Primitives Three.js assemblées en code (Box, Icosahedron...) | `src/game/Player.js`, `src/game/Enemies.js` |
+| Personnage (bandicoot cartoon original, voir CLAUDE.md "Mode Aventure (jungle)"), ennemis | Primitives Three.js assemblées en code (Box, Sphere, Cone, Cylinder, Icosahedron...) | `src/game/Player.js`, `src/game/Enemies.js` |
+| Textures basse résolution du mode Aventure (écorce, pierre moussue, planches) | `THREE.CanvasTexture` dessinée par code (petits canvas, `NearestFilter`), pas de fichier image | `src/game/JungleTextures.js` |
 | Kart, 3 circuits (piste, décor urbain/montagne/nocturne : immeubles, tribunes, lampadaires, panneaux, voitures garées, tunnels/ponts, arrière-plan lointain) | Primitives Three.js + `InstancedMesh` pour les éléments répétés | `src/modes/karting/Kart.js`, `Circuit.js`, `CircuitDecor.js`, `CircuitStructures.js`, `tracks/*.js` |
 | Textures basse résolution du karting (asphalte, terre, herbe, façades d'immeubles, tôle des barrières, roche, écorce, pastilles numérotées des karts) | `THREE.CanvasTexture` dessinée par code (petits canvas, `NearestFilter`), pas de fichier image | `src/modes/karting/RetroTextures.js` |
-| Végétation / props (herbe, fleurs, champignons, panneaux, tonneaux, cascade) | Primitives Three.js, réutilisées entre les deux modes | `src/game/Vegetation.js` |
-| Niveau aventure | Géométrie codée en dur (boîtes, formes simples) | `src/game/Level.js` |
+| Végétation / props (herbe, fleurs, fougères, champignons, panneaux, tonneaux, cascade, palmiers, arbres à large feuillage, lianes, troncs couchés, colonnes de ruine) | Primitives Three.js, réutilisées entre Aventure/Karting/Super-héros | `src/game/Vegetation.js` |
+| Niveau aventure (jungle : plateformes reskinnées, décor dense, arrière-plan de collines lointaines) | Géométrie codée en dur (boîtes, formes simples), textures procédurales (voir ligne ci-dessus) | `src/game/Level.js` |
 | Héros volant, ville (immeubles, rues, lampadaires, voitures, parc, ciel/nuages) | Primitives Three.js + `InstancedMesh` pour les éléments répétés (lampadaires, voitures) | `src/modes/superhero/Hero.js`, `City.js` |
 | Niveau FPS, armes, ennemis, boss | Primitives Three.js assemblées en code (Box, Cylinder, Cone, Icosahedron...) | `src/modes/fps/FPSLevel.js`, `Weapons.js`, `Enemies.js`, `Boss.js` |
 | Texture "blocky" des murs/sols du FPS | `THREE.CanvasTexture` dessinée par code (petit canvas, `NearestFilter`), pas de fichier image | `src/modes/fps/FPSLevel.js` (`blockyTexture()`) |
