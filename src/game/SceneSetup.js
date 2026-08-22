@@ -11,8 +11,37 @@ import { isMobileDevice } from './DeviceManager.js';
 // `isMobileDevice()` par défaut (un seul choix ici plutôt que de faire porter ce flag par
 // les 4 fichiers de mode qui appellent `createRenderer`/`createSceneWithFog` — aucun d'eux
 // n'a besoin d'être modifié) ; reste overridable explicitement (tests, cas particuliers).
+// Message de repli minimal si la création du renderer échoue totalement (WebGL2 indisponible/
+// désactivé — navigateur très ancien, contexte perdu, drapeau navigateur...) : aucun écran du
+// jeu (menu, HUD...) n'a encore été construit à ce stade, donc pas de dépendance à style.css —
+// styles inline pour rester lisible quel que soit l'état du reste de la page. N'existait pas du
+// tout avant cet audit : sans ça, l'échec est un uncaught error dans la console, page figée sans
+// aucune explication pour le joueur (voir CLAUDE.md, priorité "compatibilité navigateur").
+function showWebGLUnavailableMessage() {
+  const el = document.createElement('div');
+  el.style.cssText =
+    'position:fixed;inset:0;display:flex;align-items:center;justify-content:center;' +
+    'background:#0a0a0a;color:#f2f2f2;font-family:sans-serif;text-align:center;' +
+    'padding:2rem;z-index:9999;line-height:1.5;';
+  el.textContent =
+    "Ce navigateur ne supporte pas WebGL2, requis pour faire fonctionner Retro Adventure. " +
+    "Merci de réessayer avec une version récente de Chrome, Firefox, Edge ou Safari.";
+  document.body.appendChild(el);
+}
+
 export function createRenderer(canvas, { mobile = isMobileDevice() } = {}) {
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: false });
+  let renderer;
+  try {
+    renderer = new THREE.WebGLRenderer({ canvas, antialias: false });
+  } catch (err) {
+    // Chemin d'échec total UNIQUEMENT : le `try` ci-dessus reste rigoureusement identique à
+    // avant cet audit, donc aucun changement de comportement pour le cas normal (WebGL2
+    // disponible, l'immense majorité des cas réels). On relance après affichage du message pour
+    // que main.js (qui ne wrap pas cet appel) s'arrête bien net à cette ligne — pas de suite
+    // d'exécution avec un renderer inexistant.
+    showWebGLUnavailableMessage();
+    throw err;
+  }
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, mobile ? 1 : 1.5));
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.shadowMap.enabled = true;
@@ -28,6 +57,13 @@ export function createRenderer(canvas, { mobile = isMobileDevice() } = {}) {
   window.addEventListener('resize', () => {
     camera.aspect = window.innerWidth / window.innerHeight;
     camera.updateProjectionMatrix();
+    // Audit doc (Context7, Three.js — WebGLRenderer.setSize()/.setPixelRatio()) : setSize()
+    // tient compte du ratio déjà en place mais ne relit jamais window.devicePixelRatio lui-même
+    // — sans cette ligne, glisser la fenêtre vers un écran de densité différente (fréquent en
+    // multi-écrans) garde le ratio capturé une fois à createRenderer() au lieu de s'adapter.
+    // Même plafond mobile/desktop qu'à la création (rien ne change pour le cas courant, un seul
+    // écran) : aucune régression, juste un ratio qui se réévalue quand l'environnement change.
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, mobile ? 1 : 1.5));
     renderer.setSize(window.innerWidth, window.innerHeight);
   });
 

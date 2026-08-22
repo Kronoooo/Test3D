@@ -413,7 +413,8 @@ function startKarting(trackId = currentKartingTrackId, championship = currentCha
     hideAllScreens();
     kartingHud.hide();
     speedOverlay.hide();
-    const { score, time } = computeKartingScore(results.find((r) => r.isPlayer));
+    const playerResult = results.find((r) => r.isPlayer);
+    const { score, time } = computeKartingScore(playerResult);
     const gameId = `karting-${trackId}`; // classement par circuit (voir CLAUDE.md, section Karting)
 
     if (championship) {
@@ -421,11 +422,13 @@ function startKarting(trackId = currentKartingTrackId, championship = currentCha
       document.getElementById('race-complete-position').textContent = ordinal(summary.position);
       document.getElementById('race-complete-time').textContent = summary.finishTime !== null ? formatTime(summary.finishTime) : '—';
       document.getElementById('race-complete-points').textContent = String(summary.points);
+      renderLapBreakdown('race-complete-laps', playerResult?.lapTimes);
       screens.raceComplete.classList.remove('hidden');
     } else {
       renderRaceResults(results);
       document.getElementById('race-results-score').textContent =
         time !== null ? `Temps : ${formatTime(time)} — Score : ${score}` : `Score : ${score}`;
+      renderLapBreakdown('race-results-laps', playerResult?.lapTimes);
       screens.raceResults.classList.remove('hidden');
     }
     maybeOfferHighScore(gameId, score, time);
@@ -605,6 +608,29 @@ function openRhythmSelect() {
   appState = App.RHYTHM_SELECT;
 }
 
+// Détail tour par tour du joueur (voir CLAUDE.md point 19, "LAP 1/2/3 + TOTAL") — `lapTimes`
+// vient de `KartingMode._buildResults()` (voir Kart.js/RaceManager.js, la donnée existait déjà,
+// simplement jamais affichée jusqu'ici au-delà du meilleur tour). Le meilleur tour est mis en
+// évidence (même rôle que `bestLap` déjà affiché ailleurs), la ligne TOTAL en dernier.
+function renderLapBreakdown(containerId, lapTimes) {
+  const container = document.getElementById(containerId);
+  if (!container) return;
+  container.innerHTML = '';
+  if (!lapTimes || lapTimes.length === 0) return;
+  const best = Math.min(...lapTimes);
+  const total = lapTimes.reduce((sum, t) => sum + t, 0);
+  lapTimes.forEach((t, i) => {
+    const row = document.createElement('div');
+    row.className = 'lap-breakdown-row' + (t === best && lapTimes.length > 1 ? ' is-best' : '');
+    row.innerHTML = `<span>TOUR ${i + 1}</span><span>${formatTime(t)}</span>`;
+    container.appendChild(row);
+  });
+  const totalRow = document.createElement('div');
+  totalRow.className = 'lap-breakdown-row is-total';
+  totalRow.innerHTML = `<span>TOTAL</span><span>${formatTime(total)}</span>`;
+  container.appendChild(totalRow);
+}
+
 function renderRaceResults(results) {
   const list = document.getElementById('race-results-list');
   list.innerHTML = '';
@@ -659,11 +685,19 @@ function openKartingMenu() {
   hideAllScreens();
   screens.kartingMenu.classList.remove('hidden');
   appState = App.KARTING_MENU;
+  // Musique de menu Karting (voir CLAUDE.md point 9) : `transitionToMusic` plutôt que
+  // `startMusic` — sans effet audible en venant du silence (menu principal), mais un fondu
+  // propre en y REVENANT depuis l'écran de sélection de circuit (`btn-track-select-back` mène
+  // ici, voir plus bas) où la même musique était déjà en cours (MusicEngine ignore alors la
+  // demande, voir `start()`), et surtout un fondu propre depuis l'ancienne musique si jamais
+  // cet écran est atteint autrement à l'avenir.
+  audio.transitionToMusic('kartingMenu', { fadeOut: 0.3, fadeIn: 0.6 });
 }
 document.getElementById('btn-karting-menu-back').addEventListener('click', () => {
   hideAllScreens();
   screens.menu.classList.remove('hidden');
   appState = App.MENU;
+  audio.fadeOutMusic(0.4);
 });
 document.getElementById('btn-karting-quickrace').addEventListener('click', () => {
   hideAllScreens();

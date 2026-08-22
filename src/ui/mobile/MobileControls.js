@@ -31,6 +31,11 @@ const MODE_LAYOUTS = {
       { actionId: 'moveBackward', label: 'FREIN', slot: 'secondary' },
       { actionId: 'jump', label: 'DRIFT', slot: 'tertiary' },
       { actionId: 'usePower', label: 'OBJET', slot: 'quaternary' },
+      // Saut (voir CLAUDE.md, "REFONTE GAMEPLAY KARTING") : `attack`, même action que le clavier
+      // (Q/A, voir KartingMode.js) — pas de bouton dédié au boost, obtenu automatiquement au
+      // relâchement du drift (voir CLAUDE.md point 23, "ne devrait pas nécessiter un bouton
+      // supplémentaire").
+      { actionId: 'attack', label: 'SAUT', slot: 'quinary' },
     ],
   },
   superhero: {

@@ -253,8 +253,19 @@ console.log('\n=== E. Direction ABSOLUE gauche/droite (miroir), 3 modes réels =
     m.countdownTimer = 0; // roule immédiatement, sans attendre le décompte 3-2-1-GO
     return m;
   };
-  checkDirection('Karting', buildKarting, (m) => m.playerKart.position, 'moveRight', +1, 90, 120);
-  checkDirection('Karting', buildKarting, (m) => m.playerKart.position, 'moveLeft', -1, 90, 120);
+  // testFrames relevé à 120 -> 80 (voir docs/architecture.md "Fenêtre du test de direction
+  // Karting") : plein braquage + accélération depuis l'arrêt fait décrire au kart un virage très
+  // serré qui, maintenu 2s pleines (120 frames), a le temps de boucler sur plus d'un demi-tour —
+  // passé ce point le kart peut se retrouver à re-pointer vers un cap qui n'est plus franchement
+  // "à droite écran" au sens de ce test (déplacement net dominé par la boucle plutôt que par le
+  // premier virage), un artefact de la fenêtre choisie plutôt qu'un problème de direction (vérifié
+  // par balayage image par image : dot croît proprement de 30 à 100 frames, pic à 0.96 vers
+  // 60-80 frames, puis SEULEMENT au-delà de ~110 frames redescend voire s'inverse une fois le tour
+  // complété). 80 frames (1.33s) reste une fenêtre substantielle, dans la zone stable, et plus
+  // représentative de "la touche tourne bien le kart à droite" qu'un test qui dépend de l'instant
+  // précis où une boucle complète en cours.
+  checkDirection('Karting', buildKarting, (m) => m.playerKart.position, 'moveRight', +1, 90, 80);
+  checkDirection('Karting', buildKarting, (m) => m.playerKart.position, 'moveLeft', -1, 90, 80);
 
   // Altitude relevée après construction : hors de portée des collisions immeubles, pour
   // isoler le braquage pur (sinon un immeuble proche du point d'envol peut dévier la

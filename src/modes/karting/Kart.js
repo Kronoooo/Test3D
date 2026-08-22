@@ -2,9 +2,11 @@ import * as THREE from 'three';
 import { getTrackProgress } from './Circuit.js';
 import { numberDecalTexture } from './RetroTextures.js';
 
-// Physique de kart arcade : accélération/freinage simples, virage dépendant de la
-// vitesse, dérapage (drift) avec glissement latéral et mini-turbo à la sortie, et
-// ralentissement hors-piste. Volontairement pas une simulation réaliste.
+// Physique de kart arcade : accélération/freinage simples, virage dépendant de la vitesse,
+// dérapage (drift) à 3 paliers de charge avec glissement latéral et boost à la sortie, saut
+// (bouton ou tremplin de circuit) en décalage vertical purement additif, et ralentissement
+// hors-piste. Volontairement pas une simulation réaliste — voir CLAUDE.md, "Gameplay Karting —
+// drift/boost/saut" pour la direction voulue (CTR/arcade PS1, pas un vol/une glisse libres).
 
 export const MAX_SPEED = 24; // exporté pour KartingMode (speedRatio caméra/audio/HUD)
 const REVERSE_MAX_SPEED = 9;
@@ -14,14 +16,88 @@ const NATURAL_FRICTION = 7;
 const OFFTRACK_FRICTION = 22;
 const OFFTRACK_MAX_SPEED = 11;
 const BASE_TURN_RATE = 2.6; // rad/s à pleine vitesse
-const DRIFT_TURN_BONUS = 1.6;
 const DRIFT_SLIDE_GRIP = 4.5; // plus petit = glisse plus
 const NORMAL_GRIP = 14;
-const MINI_TURBO_THRESHOLD = 0.7; // secondes de drift pour déclencher le boost
-const MINI_TURBO_SPEED = 30;
-const MINI_TURBO_DURATION = 1.1;
+
+// Rotation de drift — TROISIÈME REFONTE (voir "REFONTE DRIFT #3", CLAUDE.md, esprit Crash Team
+// Racing, "DRIFT ≠ ROTATION AUTOMATIQUE"). Deux itérations précédentes, chacune corrigée par
+// simulation headless (jamais à l'œil) :
+//   1. Base NON BORNÉE (suit l'input comme un virage normal) + survirage borné en overlay (36°) :
+//      empêchait le tête-à-queue INSTANTANÉ mais pas le tête-à-queue PROGRESSIF (~216° atteints
+//      au palier 3 à force de maintenir) — le retour utilisateur confirmait "toujours trop
+//      sensible".
+//   2. UN SEUL terme borné par un plafond absolu (~155°), approché par lerp : garantit
+//      *structurellement* l'absence de 180°, mais un taux assez lent pour "coller" à la courbe
+//      indicative (5°/15°/30° à 0.5/1.5/3s) rendait l'IA incapable de boucler certains virages
+//      serrés dans le budget de simulation (circuit Urbain ou Nocturne selon le taux choisi) — un
+//      taux plus rapide réglait un circuit mais en cassait un autre : le même mécanisme ne peut
+//      pas être À LA FOIS assez lent pour "sentir" progressif ET assez rapide pour boucler
+//      n'importe quel virage serré en temps utile.
+// D'où la décomposition en DEUX termes désormais, mais avec un filet de sécurité que
+// l'itération 1 n'avait pas :
+//   - une BASE continue (suit l'input comme un virage normal, JAMAIS bloquante — c'est elle qui
+//     a fait ses preuves sur les 3 circuits dans l'itération 1) mais ralentie d'un facteur
+//     `DRIFT_BASE_RATE_FRACTION` : le cap tourne franchement plus lentement qu'un virage normal
+//     pendant un drift ("glisser avant de tourner", voir 2.1), sans jamais être bloquée ;
+//   - un OVERLAY de survirage borné (`OVERLAY_MAX_ANGLE`) qui monte vite (quelques dixièmes de
+//     seconde) pour le "coup de rein" visuel/sensation immédiate du drift ;
+//   - et la ROTATION CUMULÉE DES DEUX (`driftTotalRotation`) est plafonnée à un maximum ABSOLU
+//     (`MAX_DRIFT_ROTATION_HARD`, ~160°) — seule la croissance est plafonnée, jamais la
+//     décroissance (relâcher le braquage reste toujours possible) : quelle que soit la durée de
+//     maintien, CE drift ne peut structurellement jamais atteindre 180°, tout en laissant la base
+//     avancer librement (donc fiable pour boucler n'importe quel virage) tant que le plafond n'est
+//     pas atteint.
+const DRIFT_BASE_RATE_FRACTION = 0.05; // fraction de BASE_TURN_RATE pendant un drift (voir 2.1, "glisse avant de tourner")
+const OVERLAY_MAX_ANGLE = THREE.MathUtils.degToRad(11); // survirage borné, coup de rein rapide
+const OVERLAY_LERP = 2.1; // vitesse d'approche de l'overlay (voir update(), *speedFactor)
+const MAX_DRIFT_ROTATION_HARD = THREE.MathUtils.degToRad(160); // plafond ABSOLU, base + overlay confondus
+
+// Drift à 3 paliers de charge (voir CLAUDE.md, "Gameplay Karting — drift/boost/saut") : plus le
+// drift est maintenu longtemps, plus le boost obtenu au relâchement est fort. Palier 0 = drift
+// relâché trop tôt, aucun boost (comme avant cette passe). `DRIFT_TIER_TIMES[i]` = secondes de
+// drift continu nécessaires pour ATTEINDRE le palier i+1 (indices 0..2 -> paliers 1..3).
+const DRIFT_TIER_TIMES = [0.7, 1.4, 2.2];
+const DRIFT_TIER_BOOST_SPEED = [27, 31, 35];
+const DRIFT_TIER_BOOST_DURATION = [0.7, 1.0, 1.5];
+// Couleur de la lueur de réacteur par palier (index 0 inutilisé — le drift ne montre jamais de
+// couleur avant le palier 1) : bleu -> orange -> violet, code couleur classique du genre.
+// Exportée : KartingMode réutilise les mêmes couleurs pour les particules de boost (voir
+// CLAUDE.md, "FEEDBACK DU DRIFT") plutôt que de dupliquer la palette.
+export const KART_TIER_GLOW_COLOR = [0x4dd2ff, 0x4dd2ff, 0xffb84d, 0xff3df0];
+// Boost "objet" (power-up ramassé, voir PowerUps.js) : volontairement le plus fort des 3 types
+// de boost (jump/drift/pad/objet) — récompense le risque d'avoir gardé l'objet au lieu de
+// l'utiliser plus tôt, reste distinct du meilleur palier de drift.
 const BOOST_SPEED = 34;
 const BOOST_DURATION = 1.4;
+// Boost pad de circuit (voir Circuit.js, trackDef.boostPads) : plus modeste et plus court que le
+// palier de drift le plus élevé — un pad reste un bonus de passage, pas une récompense de skill.
+const PAD_BOOST_SPEED = 29;
+const PAD_BOOST_DURATION = 0.75;
+
+// --- Saut (voir CLAUDE.md, même section) : décalage vertical PUREMENT ADDITIF par-dessus le
+// suivi de sol existant (targetY/SUSPENSION_LERP, inchangé plus bas) — la position "sol"
+// (this.position.y, utilisée pour la physique XZ/le hors-piste/les collisions) ne change jamais
+// pendant un saut ; seul `airHeight` (ajouté au rendu du mesh + lu par la caméra, voir
+// KartingMode.js) s'élève puis retombe. C'est ce qui permet d'ajouter le saut SANS toucher au
+// reste de la physique (demande explicite, voir CLAUDE.md "Analyse avant modification").
+const JUMP_IMPULSE = 8.6; // m/s vertical, saut manuel (bouton) — apex ~1.5m, ~0.7s en l'air
+const RAMP_IMPULSE = 12.8; // tremplin de circuit (voir Circuit.js trackDef.ramps) — apex ~3.4m
+const GRAVITY = 24;
+
+// Sécurité anti-perte (voir CLAUDE.md, "Checkpoints/respawn") : l'altitude du kart n'est JAMAIS
+// intégrée librement (elle "suit" toujours le sample de piste le plus proche, voir
+// SUSPENSION_LERP) — il n'y a donc pas de vraie chute possible dans ce moteur, mais le saut
+// désactive le mur (voir update()) pour permettre les raccourcis en l'air, ce qui permet en
+// théorie à un joueur de s'échapper largement du tracé (sauts répétés vers une falaise du
+// circuit Montagne, par exemple). Le vrai risque est donc "égaré loin de toute piste", pas
+// "tombé" : un kart dont la distance à l'échantillon le plus proche (`lateralDistance`, déjà
+// calculée par getTrackProgress) dépasse STRANDED_DISTANCE de façon SOUTENUE (pas un aller-
+// retour bref dans un raccourci prévu — leur largeur reste bien en-deçà) est remis à sa
+// dernière position réellement sur la piste (`lastSafePosition`, mémorisée en continu tant que
+// le kart est dans le corridor roulable normal — jamais dans un mur/obstacle par construction).
+const STRANDED_DISTANCE = 50; // mètres de tout point du tracé -> "égaré" (> plus grand raccourci prévu)
+const STRANDED_TIME = 1.5; // secondes soutenues au-delà de STRANDED_DISTANCE avant respawn
+
 // Doit correspondre à la position des barrières dans Circuit.js (centre à
 // TRACK_WIDTH/2 + 0.6, largeur 0.4) : on arrête le kart sur leur face intérieure.
 const WALL_MARGIN = 0.4;
@@ -218,9 +294,25 @@ export class Kart {
     this.drifting = false;
     this.driftDir = 0;
     this.driftTime = 0;
+    this.driftTier = 0; // 0-3, palier de charge courant (voir DRIFT_TIER_TIMES) — lu par KartingMode pour le feedback
+    this.driftAngle = 0; // 0..OVERLAY_MAX_ANGLE, survirage courant (voir update())
+    this.driftTotalRotation = 0; // 0..MAX_DRIFT_ROTATION_HARD, rotation cumulée (base+overlay) induite par CE drift (voir update())
     this.boostTimer = 0;
     this.boostTargetSpeed = 0;
     this.offTrack = false;
+
+    // Saut (voir DRIFT/JUMP_IMPULSE ci-dessus) : `airHeight`/`verticalVelocity` sont
+    // ENTIÈREMENT séparés de `position.y` (qui reste le suivi de sol) — voir update().
+    this.jumping = false;
+    this.airHeight = 0;
+    this.verticalVelocity = 0;
+    this.justJumped = false; // vrai UNE frame au décollage (bouton ou tremplin) — feedback SFX/particules
+    this.justLanded = false; // vrai UNE frame à l'atterrissage
+
+    // Sécurité anti-perte (voir STRANDED_DISTANCE/STRANDED_TIME ci-dessus).
+    this.lastSafePosition = this.position.clone();
+    this.lastSafeYaw = this.yaw;
+    this.justRespawned = false; // vrai UNE frame après un respawn anti-perte (feedback)
 
     // Progression course
     this.lap = 1;
@@ -260,14 +352,51 @@ export class Kart {
     this.boostTargetSpeed = targetSpeed;
   }
 
-  // steerInput/throttleInput in [-1, 1], driftHeld: bool
-  setControls(throttleInput, steerInput, driftHeld) {
+  // Impulsion verticale (voir JUMP_IMPULSE/RAMP_IMPULSE) : `Math.max` plutôt qu'une
+  // affectation directe — un tremplin déclenché juste après un saut manuel ne doit jamais
+  // RÉDUIRE l'élan déjà acquis, seulement le garantir au moins égal à sa propre puissance
+  // (voir CLAUDE.md, "sauter avec le drift" — un joueur qui saute juste avant un tremplin ne
+  // doit jamais être pénalisé pour l'avoir fait). Aucun effet si déjà à l'apogée d'un saut plus
+  // puissant (`Math.max` encore) — pas de double-déclenchement d'un tremplin traversé deux fois
+  // de suite par erreur pendant qu'on est encore en l'air.
+  jump(impulse) {
+    this.verticalVelocity = Math.max(this.verticalVelocity, impulse);
+    if (!this.jumping) this.justJumped = true;
+    this.jumping = true;
+  }
+
+  // Tremplin de circuit (voir Circuit.js `trackDef.ramps`) : lancement automatique, plus
+  // puissant qu'un saut manuel — un simple appel à jump() avec la constante dédiée, pour que
+  // KartingMode n'ait jamais besoin d'importer/dupliquer les constantes de saut.
+  rampLaunch() {
+    this.jump(RAMP_IMPULSE);
+  }
+
+  // Boost pad de circuit (voir Circuit.js `trackDef.boostPads`) — même raison d'être que
+  // rampLaunch() ci-dessus : KartingMode appelle juste padBoost(), les valeurs restent ici.
+  padBoost() {
+    this.applyBoost(PAD_BOOST_SPEED, PAD_BOOST_DURATION);
+  }
+
+  // steerInput/throttleInput in [-1, 1], driftHeld/jumpPressed: bool
+  setControls(throttleInput, steerInput, driftHeld, jumpPressed = false) {
     this.throttleInput = throttleInput;
     this.steerInput = steerInput;
     this._driftHeld = driftHeld;
+    // Front montant géré ICI (pas par KartingMode/consume()) : un kart IA appelle aussi
+    // setControls() chaque frame avec un booléen brut (voir AIController.js) — dupliquer la
+    // détection de front montant à chaque appelant serait fragile, mieux vaut une seule source
+    // de vérité par kart (comme `drifting`/`driftTime` déjà gérés ici).
+    if (jumpPressed && !this._wasJumpPressed && !this.jumping) this.jump(JUMP_IMPULSE);
+    this._wasJumpPressed = jumpPressed;
   }
 
   update(dt, circuit) {
+    this.justJumped = false;
+    this.justLanded = false;
+    this.justRespawned = false;
+    this.justBoostedFromDrift = 0; // 0 = pas de boost ce frame, sinon le palier obtenu (1-3)
+
     if (this.finished) {
       // ralentit tout seul après la ligne d'arrivée
       this.speed *= Math.max(0, 1 - dt * 2);
@@ -296,13 +425,11 @@ export class Kart {
     if (this.slowTimer > 0) this.slowTimer = Math.max(0, this.slowTimer - dt);
     if (this.shielded > 0) this.shielded = Math.max(0, this.shielded - dt);
 
-    // --- Boost / mini-turbo ---
+    // --- Boost / mini-turbo (couleur/intensité de la lueur : voir bloc dédié après le drift
+    // ci-dessous, qui a besoin de driftTier fraîchement recalculé) ---
     if (this.boostTimer > 0) {
       this.boostTimer -= dt;
       this.speed = Math.max(this.speed, this.boostTargetSpeed * (0.6 + slowFactor * 0.4));
-      this.boostGlow.intensity = 2.5;
-    } else {
-      this.boostGlow.intensity = Math.max(0, this.boostGlow.intensity - dt * 8);
     }
 
     // Le plafond de vitesse ne prend en compte boostTargetSpeed que pendant le boost
@@ -317,7 +444,8 @@ export class Kart {
       this.speed -= OFFTRACK_FRICTION * dt;
     }
 
-    // --- Direction / drift ---
+    // --- Direction / drift à 3 paliers (voir DRIFT_TIER_TIMES/DRIFT_TIER_BOOST_* en tête de
+    // fichier, et CLAUDE.md "DRIFT + BOOST") ---
     // Le plancher (0.45 au lieu de 0.15 initialement) est important : après un choc
     // contre une barrière la vitesse chute, et si le braquage devient trop faible à
     // basse vitesse le kart ne peut plus s'écarter du mur -> il reste "collé" contre la
@@ -325,73 +453,232 @@ export class Kart {
     const speedFactor = THREE.MathUtils.clamp(Math.abs(this.speed) / 8, 0.45, 1);
     const reverseSign = this.speed < 0 ? -1 : 1;
 
-    this.drifting = this._driftHeld && Math.abs(this.steerInput) > 0.2 && Math.abs(this.speed) > 4;
+    // Drift désactivé en l'air (un vrai drift a besoin d'adhérence au sol) — voir jump() : le
+    // joueur peut sauter PENDANT un drift (driftTime continue de s'accumuler normalement dès
+    // l'atterrissage, aucun état spécial à gérer, voir en-tête "Saut") mais pas EN démarrer un.
+    this.drifting = this._driftHeld && !this.jumping && Math.abs(this.steerInput) > 0.2 && Math.abs(this.speed) > 4;
     if (this.drifting) {
-      if (this.driftTime === 0) this.driftDir = Math.sign(this.steerInput);
+      if (this.driftTime === 0) {
+        this.driftDir = Math.sign(this.steerInput);
+        this.driftAngle = 0;
+        this.driftTotalRotation = 0;
+      }
       this.driftTime += dt;
-      const turnRate = (BASE_TURN_RATE + DRIFT_TURN_BONUS) * speedFactor;
-      this.yaw += this.driftDir * turnRate * dt * reverseSign;
-      // le châssis glisse latéralement dans le sens opposé au virage (survirage arcade)
+      // Palier de charge courant, recalculé chaque frame depuis driftTime (jamais mémorisé
+      // séparément : ne peut pas désynchroniser) — lu par KartingMode pour le feedback visuel.
+      // Indépendant de la rotation ci-dessous : on charge en maintenant un drift stable, pas en
+      // tournant davantage.
+      this.driftTier = DRIFT_TIER_TIMES.filter((t) => this.driftTime >= t).length;
+      // Composante SIGNÉE de l'input par rapport au sens du drift (pas |steerInput| seul) : >0
+      // le joueur pousse PLUS loin dans le drift, <0 il CONTRE-BRAQUE pour se corriger (voir 2.7,
+      // "le joueur doit pouvoir corriger son drift"). Essentiel pour la base ci-dessous — avec
+      // |steerInput| seul (testé, voir le diagnostic de cette passe), la base avançait TOUJOURS
+      // dans le sens initial du drift même quand l'IA voulait activement corriger après un léger
+      // survirage, ce qui amplifiait l'écart au lieu de le corriger et faisait caler l'IA en
+      // boucle sur le circuit Urbain à taux de base plus élevé — pas un problème de taux, un
+      // problème de signe.
+      const alignedSteer = THREE.MathUtils.clamp(this.steerInput * this.driftDir, -1, 1);
+
+      // Base : suit l'input SIGNÉ comme un virage normal (JAMAIS bloquante — voir le commentaire
+      // de tête de fichier, "REFONTE DRIFT #3") mais ralentie d'un facteur
+      // DRIFT_BASE_RATE_FRACTION : le cap tourne franchement plus lentement qu'en virage normal
+      // pendant un drift ("glisser avant de tourner", voir 2.1) — et peut REDESCENDRE (alignedSteer
+      // négatif) si le joueur contre-braque, pas seulement stagner.
+      const baseMagDelta = alignedSteer * BASE_TURN_RATE * DRIFT_BASE_RATE_FRACTION * speedFactor * dt;
+
+      // Overlay : survirage borné qui REJOINT une cible proportionnelle au braquage ALIGNÉ (jamais
+      // négatif : un contre-braquage ramène sa cible à 0, pas en dessous — le survirage ne "pousse"
+      // que dans le sens du drift) via un lerp (jamais un saut) — le "coup de rein" rapide et
+      // contrôlable du drift, distinct de la base qui elle progresse lentement mais sûrement.
+      const targetOverlay = OVERLAY_MAX_ANGLE * THREE.MathUtils.clamp(alignedSteer, 0, 1);
+      const prevOverlay = this.driftAngle;
+      this.driftAngle = THREE.MathUtils.lerp(this.driftAngle, targetOverlay, Math.min(1, dt * OVERLAY_LERP * speedFactor));
+      const overlayMagDelta = this.driftAngle - prevOverlay; // peut être négatif (le joueur relâche/contre-braque -> l'overlay redescend)
+
+      // Rotation cumulée de CE drift (base + overlay), plafonnée à un maximum ABSOLU : seule la
+      // CROISSANCE est bornée (relâcher le braquage reste toujours possible, jamais bloqué par le
+      // plafond) — c'est ce plafond, pas le ralentissement de la base seul, qui garantit
+      // structurellement l'absence de 180° quelle que soit la durée de maintien.
+      const rawMagDelta = baseMagDelta + overlayMagDelta;
+      const room = MAX_DRIFT_ROTATION_HARD - this.driftTotalRotation;
+      const appliedMagDelta = rawMagDelta > 0 ? Math.min(rawMagDelta, Math.max(0, room)) : rawMagDelta;
+      this.driftTotalRotation = THREE.MathUtils.clamp(this.driftTotalRotation + appliedMagDelta, 0, MAX_DRIFT_ROTATION_HARD);
+      this.yaw += this.driftDir * appliedMagDelta * reverseSign;
+
+      // le châssis glisse latéralement dans le sens opposé au virage (survirage arcade) — cette
+      // glisse n'est PAS bornée par MAX_DRIFT_ROTATION_HARD (c'est un décalage de position, pas
+      // une rotation de cap) : c'est elle qui donne la "légère glisse latérale" ressentie dès
+      // l'entrée en drift, indépendamment du cap qui, lui, ne tourne que lentement au début.
       this.lateralVelocity = THREE.MathUtils.lerp(this.lateralVelocity, -this.driftDir * this.speed * 0.5, dt * (DRIFT_SLIDE_GRIP / 10));
     } else {
-      if (this.driftTime > MINI_TURBO_THRESHOLD) {
-        this.applyBoost(MINI_TURBO_SPEED, MINI_TURBO_DURATION);
+      // Boost au relâchement, intensité = palier atteint (0 = drift relâché trop tôt, aucun
+      // boost, comme le mini-turbo d'origine). Se déclenche UNE seule fois par relâchement :
+      // `driftTier` est remis à 0 juste après, donc `> 0` n'est vrai qu'à la toute première
+      // frame hors-drift (même patron que l'ancien déclenchement unique sur driftTime).
+      if (this.driftTier > 0) {
+        const idx = this.driftTier - 1;
+        this.applyBoost(DRIFT_TIER_BOOST_SPEED[idx], DRIFT_TIER_BOOST_DURATION[idx]);
+        this.justBoostedFromDrift = this.driftTier;
       }
       this.driftTime = 0;
+      this.driftTier = 0;
+      this.driftAngle = 0;
+      this.driftTotalRotation = 0;
       const turnRate = BASE_TURN_RATE * speedFactor;
       this.yaw += this.steerInput * turnRate * dt * reverseSign;
       this.lateralVelocity = THREE.MathUtils.lerp(this.lateralVelocity, 0, dt * (NORMAL_GRIP / 10));
     }
 
-    // --- Intégration position ---
+    // --- Lueur du réacteur : reflète le palier de charge en cours (voir CLAUDE.md, "FEEDBACK
+    // DU DRIFT" — plus le palier est élevé, plus la lueur est intense et change de couleur,
+    // bleu -> orange -> violet), puis le boost effectif au relâchement (garde la couleur du
+    // palier qui vient d'être obtenu, pour que le "flash" au relâchement se lise comme la suite
+    // directe de la charge). Un seul bloc (pas dispersé dans le bloc boost plus haut) : jamais
+    // de désynchronisation couleur/intensité.
+    if (this.drifting && this.driftTier > 0) {
+      this.boostGlow.color.setHex(KART_TIER_GLOW_COLOR[this.driftTier]);
+      this.boostGlow.intensity = 0.9 + this.driftTier * 0.6;
+    } else if (this.boostTimer > 0) {
+      this.boostGlow.intensity = 2.6;
+    } else {
+      this.boostGlow.color.setHex(0x4dd2ff);
+      this.boostGlow.intensity = Math.max(0, this.boostGlow.intensity - dt * 8);
+    }
+
+    // --- Intégration position (horizontale) ---
     const forward = new THREE.Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw));
     const side = new THREE.Vector3(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
     this.position.addScaledVector(forward, this.speed * dt);
     this.position.addScaledVector(side, this.lateralVelocity * dt);
 
+    // --- Saut : intégration verticale PURE, indépendante de tout ce qui précède (voir
+    // JUMP_IMPULSE/RAMP_IMPULSE/GRAVITY en tête de fichier) — `airHeight` ne descend jamais sous
+    // 0 (0 = "posé sur le profil de piste", voir mesh plus bas et update() de KartingMode).
+    if (this.jumping) {
+      this.verticalVelocity -= GRAVITY * dt;
+      this.airHeight += this.verticalVelocity * dt;
+      if (this.airHeight <= 0) {
+        this.airHeight = 0;
+        this.verticalVelocity = 0;
+        this.jumping = false;
+        this.justLanded = true;
+      }
+    }
+
     // --- Suivi du sol du circuit (altitude), hors-piste et collision de bordure ---
     this.hitWall = false;
     if (circuit) {
-      let progress = getTrackProgress(circuit, this.position);
-      this.offTrack = Math.abs(progress.lateralOffset) > circuit.width / 2;
+      // `hintIndex` = indice suivi par CE kart à la frame précédente (voir Circuit.js
+      // getTrackProgress, "PONTS/SURFACES INCLINÉES") : ancre la recherche pour qu'elle ne
+      // puisse jamais accrocher une section éloignée du tracé proche en X/Z (pont, épingle) —
+      // `?? -1` au tout premier appel (aucun historique -> recherche complète, comportement
+      // d'origine).
+      let progress = getTrackProgress(circuit, this.position, this.progressSample?.sampleIndex ?? -1);
+      // Largeur LOCALE à l'échantillon le plus proche (voir Circuit.js `computeWidthProfile` —
+      // `circuit.widths`, pas `circuit.width` qui n'est plus qu'une largeur de base scalaire
+      // depuis le passage à une largeur variable, "ROUTES PLUS LARGES") : le hors-piste/le mur
+      // doivent refléter la largeur RÉELLE de la piste à l'endroit où se trouve le kart, pas une
+      // moyenne/valeur de base qui serait fausse dans une zone élargie ou resserrée.
+      const localWidth = circuit.widths ? circuit.widths[progress.sampleIndex] : circuit.width;
+      // `extra` (voir Circuit.js `trackDef.shortcuts` -> `circuit.wallExtra`, 0 partout ailleurs)
+      // calculé AVANT `offTrack` désormais (pas seulement pour le mur plus bas) : un raccourci
+      // élargit le corridor ROULABLE, pas seulement l'endroit où le mur s'arrête — sans ça, tout
+      // kart qui coupe par un raccourci (joueur compris) se retrouvait "hors piste" dès qu'il
+      // dépassait la largeur de la route pavée, plafonné à OFFTRACK_MAX_SPEED (11 m/s, ~46% de
+      // MAX_SPEED) sur toute la traversée du corridor élargi — vidant le raccourci de tout
+      // intérêt (voir CLAUDE.md "AJOUTER DAVANTAGE DE RACCOURCIS" : "un bon joueur doit pouvoir
+      // gagner du temps grâce au raccourci"). Trouvé en donnant à l'IA la capacité de viser
+      // délibérément une sortie de raccourci (voir AIController.js) : sa vitesse s'effondrait à
+      // 11 m/s pendant toute la traversée, mesuré par simulation headless — le même mécanisme
+      // pénalisait déjà silencieusement un joueur humain empruntant le même raccourci.
+      const extra = circuit.wallExtra ? circuit.wallExtra[progress.sampleIndex] || 0 : 0;
+      this.offTrack = Math.abs(progress.lateralOffset) > localWidth / 2 + extra;
 
-      // Collision "dure" contre la barrière : au-delà de la largeur de piste + la marge
-      // avant barrière, on replace le kart pile sur la limite et on annule l'élan
-      // latéral/vers l'avant qui l'y a envoyé — sans ça la barrière n'est qu'un décor
-      // traversable et le kart "flotte" au-dessus du circuit sans jamais le contacter.
-      const wallLimit = circuit.width / 2 + WALL_MARGIN;
-      if (Math.abs(progress.lateralOffset) > wallLimit) {
+      // Collision "dure" contre la barrière : au-delà de la largeur de piste + la marge avant
+      // barrière + l'éventuelle extension de raccourci ci-dessus, on replace le kart pile sur la
+      // limite — SAUF en l'air : un saut/tremplin par-dessus un raccourci ou une irrégularité
+      // (voir CLAUDE.md, "Raccourcis") ne doit jamais être stoppé par un mur invisible tant que
+      // le kart n'a pas atterri. `wallExtra` reste 0 partout hors raccourci -> comportement
+      // strictement identique à avant sur le reste du circuit.
+      const wallLimit = localWidth / 2 + WALL_MARGIN + extra;
+      if (!this.jumping && Math.abs(progress.lateralOffset) > wallLimit) {
         const s0 = circuit.samples[progress.sampleIndex];
-        const side = new THREE.Vector3().crossVectors(UP, s0.tangent).normalize();
+        const side2 = new THREE.Vector3().crossVectors(UP, s0.tangent).normalize();
         const clampedOffset = Math.sign(progress.lateralOffset) * wallLimit;
-        const corrected = s0.point.clone().addScaledVector(side, clampedOffset);
+        const corrected = s0.point.clone().addScaledVector(side2, clampedOffset);
         this.position.x = corrected.x;
         this.position.z = corrected.z;
         this.speed *= 0.8;
         this.lateralVelocity = 0;
         this.hitWall = true;
-        progress = getTrackProgress(circuit, this.position);
+        // Même raison : la correction ne déplace le kart que de quelques dizaines de cm le long
+        // du même côté, `progress.sampleIndex` (celui qu'on vient de trouver) reste un indice de
+        // continuité valable — pas de retour à la recherche complète ici non plus.
+        progress = getTrackProgress(circuit, this.position, progress.sampleIndex);
       }
 
       this.progressSample = progress;
       const s = circuit.samples[progress.sampleIndex];
 
       // Hauteur : recalée rapidement ("suspension" courte) sur le point de piste le plus
-      // proche, pas de latence perceptible même dans les descentes/montées serrées.
+      // proche, pas de latence perceptible même dans les descentes/montées serrées. Reste actif
+      // même en l'air (le sol de référence continue de suivre le profil sous le kart) : à
+      // l'atterrissage (airHeight -> 0), le kart se retrouve donc exactement à la bonne hauteur
+      // de piste, y compris si le relief a changé pendant le saut.
       const targetY = s.point.y + 0.02;
       this.position.y = THREE.MathUtils.lerp(this.position.y, targetY, Math.min(1, dt * SUSPENSION_LERP));
 
       // Inclinaison du châssis selon la pente locale (tangente de la piste), pour que le
       // kart ait l'air posé sur le relief plutôt qu'à plat en permanence.
       this._targetPitch = -Math.atan2(s.tangent.y, Math.hypot(s.tangent.x, s.tangent.z));
+
+      // --- Sécurité anti-perte (voir CLAUDE.md, "Checkpoints/respawn") ---
+      // Le saut désactive le mur ci-dessus (raccourcis en l'air) : un joueur qui s'en sert pour
+      // s'échapper largement de tout tracé, de façon SOUTENUE (pas un aller-retour bref dans un
+      // raccourci prévu — leur largeur reste bien sous STRANDED_DISTANCE), est ramené à sa
+      // dernière position réellement sur la piste. Jamais dans un mur/obstacle : par
+      // construction, `lastSafePosition` n'est mémorisée que quand le kart est dans le
+      // corridor roulable normal (dans `wallLimit`, pas en l'air).
+      if (!this.jumping && Math.abs(progress.lateralOffset) <= wallLimit) {
+        this.lastSafePosition.set(this.position.x, targetY, this.position.z);
+        this.lastSafeYaw = this.yaw;
+        this._strandedTimer = 0;
+      } else if (progress.lateralDistance > STRANDED_DISTANCE) {
+        this._strandedTimer = (this._strandedTimer || 0) + dt;
+        if (this._strandedTimer > STRANDED_TIME) {
+          this.position.copy(this.lastSafePosition);
+          this.yaw = this.lastSafeYaw;
+          this.speed = 0;
+          this.lateralVelocity = 0;
+          this.jumping = false;
+          this.airHeight = 0;
+          this.verticalVelocity = 0;
+          this._strandedTimer = 0;
+          this.justRespawned = true;
+          // Invalide l'indice de continuité (voir Circuit.js getTrackProgress, "hintIndex") :
+          // c'est une VRAIE téléportation, `progressSample` (calculé plus haut CE frame, avant
+          // le respawn, donc pour l'ancienne position égarée) n'a plus aucun rapport avec la
+          // nouvelle position — le prochain appel doit repartir d'une recherche complète, pas
+          // d'une fenêtre ancrée sur un indice devenu sans rapport.
+          this.progressSample = null;
+        }
+      } else {
+        this._strandedTimer = 0;
+      }
     } else {
       this._targetPitch = 0;
     }
 
-    this.mesh.position.copy(this.position);
+    // `position.y` reste le sol de référence (physique) — le rendu ajoute `airHeight` par-
+    // dessus (voir en-tête "Saut"). Même valeur lue par KartingMode pour la caméra, afin que
+    // caméra et mesh restent cohérents pendant un saut (voir _updateCamera()).
+    this.mesh.position.set(this.position.x, this.position.y + this.airHeight, this.position.z);
     this.mesh.rotation.y = this.yaw + (this.drifting ? this.driftDir * 0.25 : 0);
     this._pitch = THREE.MathUtils.lerp(this._pitch || 0, this._targetPitch, Math.min(1, dt * 10));
-    this.mesh.rotation.x = this._pitch;
+    // Légère inclinaison du nez pendant un saut (monte à l'ascension, piqué à la retombée) —
+    // sensation de "suspension" demandée (voir CLAUDE.md) sans changer la physique XZ.
+    const airPitch = this.jumping ? THREE.MathUtils.clamp(this.verticalVelocity / 14, -0.3, 0.3) : 0;
+    this.mesh.rotation.x = this._pitch - airPitch;
     this.mesh.rotation.z = this.drifting ? -this.driftDir * 0.12 : 0;
 
     // Roues : léger effet visuel (rotation) + braquage avant

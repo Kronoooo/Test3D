@@ -203,8 +203,12 @@ export class InputManager {
     return pads && pads[0] ? pads[0] : null;
   }
 
-  // Mapping manette fixe (indépendant du rebinding clavier, standard Gamepad API) :
+  // Mapping manette fixe (indépendant du rebinding clavier, "standard gamepad" layout du
+  // W3C Gamepad API — voir https://w3c.github.io/gamepad/#remapping) :
   // bouton bas (A/Croix) = saut, gâchette droite (R1/RB) = courir, bouton gauche (X/Carré) = attaque.
+  // Audit doc (Context7 + MDN/W3C, voir CLAUDE.md) : index 5 = right shoulder (R1/RB), index 10 =
+  // left stick press (L3) — l'ancien code lisait buttons[10] (L3) alors que le commentaire déjà
+  // en place documentait l'intention réelle (R1/RB) ; corrigé pour matcher l'intention documentée.
   _gamepadActionDown(actionId) {
     const gp = this._gamepad();
     if (!gp) return false;
@@ -212,7 +216,7 @@ export class InputManager {
       case 'jump':
         return !!gp.buttons[0]?.pressed;
       case 'run':
-        return !!gp.buttons[10]?.pressed;
+        return !!gp.buttons[5]?.pressed;
       case 'attack':
         return !!gp.buttons[2]?.pressed;
       default:

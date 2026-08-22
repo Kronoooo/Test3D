@@ -10,9 +10,16 @@
 // détection automatique fiable : on utilise `code`, jamais `key`.
 
 // Actions partagées par tous les modes. En mode karting, `jump` sert de frein à main /
-// drift (même touche Espace, ré-interprétée par KartingMode) et `usePower` sert à
-// utiliser un power-up ramassé. En mode super-héros, `jump`=monter, `descend`=descendre,
-// `run`=boost — voir CLAUDE.md, section "Contrôles multi-modes".
+// drift (même touche Espace, ré-interprétée par KartingMode — convention EXISTANTE,
+// délibérément conservée telle quelle à l'ajout d'un vrai saut karting, voir juste en
+// dessous), et `usePower` sert à utiliser un power-up ramassé. En mode super-héros,
+// `jump`=monter, `descend`=descendre, `run`=boost — voir CLAUDE.md, section "Contrôles
+// multi-modes".
+//
+// Saut karting (voir CLAUDE.md, "Gameplay Karting — drift/boost/saut") : `attack` (Q/A,
+// totalement inutilisée en karting jusqu'ici) plutôt que de déplacer le drift hors de
+// `jump`/Espace — l'ancienne touche de drift est une convention déjà établie, ne pas la
+// perturber pour un mécanisme qui n'existait pas encore (voir aussi Kart.js/KartingMode.js).
 export const ACTIONS = [
   { id: 'moveForward', label: 'Avancer / Accélérer' },
   { id: 'moveLeft', label: 'Gauche' },
@@ -21,7 +28,7 @@ export const ACTIONS = [
   { id: 'jump', label: 'Saut / Drift / Monter' },
   { id: 'descend', label: 'Descendre' },
   { id: 'run', label: 'Courir / Boost' },
-  { id: 'attack', label: 'Attaque / Tir' },
+  { id: 'attack', label: 'Attaque / Tir / Saut (Karting)' },
   { id: 'usePower', label: 'Utiliser objet' },
   // FPS uniquement : tir secondaire (clic droit) et sélection d'arme rapide. Réutilisent
   // le même mécanisme que `mouse` (voir `mouse2` dans InputManager._actionDownRaw) plutôt

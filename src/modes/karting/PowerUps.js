@@ -97,7 +97,15 @@ export class PowerUpSystem {
         const dx = racer.kart.position.x - p.position.x;
         const dz = racer.kart.position.z - p.position.z;
         if (dx * dx + dz * dz < PROJECTILE_HIT_RADIUS * PROJECTILE_HIT_RADIUS) {
-          racer.kart.applySlow(1.4);
+          const slowed = racer.kart.applySlow(1.4);
+          // Feedback audio UNIQUEMENT pour le joueur (voir CLAUDE.md, revue SFX Karting) : avant
+          // cette passe, se faire toucher par un missile/piège — ou le bloquer avec un bouclier —
+          // était totalement silencieux, un vrai trou de feedback pour un effet qui vient d'un
+          // autre kart, potentiellement hors champ de caméra.
+          if (racer.isPlayer && this.audio) {
+            if (slowed) this.audio.powerUpHit();
+            else this.audio.shieldBlock();
+          }
           p.life = 0;
         }
       }
@@ -113,7 +121,11 @@ export class PowerUpSystem {
         const dx = racer.kart.position.x - t.position.x;
         const dz = racer.kart.position.z - t.position.z;
         if (dx * dx + dz * dz < TRAP_HIT_RADIUS * TRAP_HIT_RADIUS) {
-          racer.kart.applySlow(1.6);
+          const slowed = racer.kart.applySlow(1.6);
+          if (racer.isPlayer && this.audio) {
+            if (slowed) this.audio.powerUpHit();
+            else this.audio.shieldBlock();
+          }
           t.hitBy.add(racer.kart);
           t.life = 0;
         }

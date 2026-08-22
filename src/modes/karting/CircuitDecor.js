@@ -23,7 +23,14 @@ import { facadeTexture, rockTexture, barkTexture } from './RetroTextures.js';
 // départ a déjà été un bug corrigé une fois, ne pas régresser en généralisant à 3 circuits).
 const START_CLEARANCE_AHEAD = 20;
 const START_CLEARANCE_BEHIND = 14;
-const DECOR_MIN_CLEARANCE = 2.4;
+// Relevée (2.4 -> 4.2, voir "Audit collisions/placements décor") : l'offset de décor est calculé
+// depuis UN échantillon (celui du point d'ancrage), mais sur une courbe qui vire assez pour se
+// rapprocher d'elle-même à proximité (grand virage, S-curve serrée) un objet peut malgré tout finir
+// plus près d'un AUTRE échantillon voisin que de son propre point d'origine — quelques cas résiduels
+// (~1-2m à l'intérieur du corridor local) subsistaient encore à 2.4m de marge après avoir corrigé le
+// vrai bug (raccourcis/`wallExtra` non pris en compte, voir plus bas) ; cette marge globale plus
+// généreuse les absorbe sans réduire perceptiblement la densité de décor.
+const DECOR_MIN_CLEARANCE = 4.2;
 
 function mat(color, opts = {}) {
   return new THREE.MeshStandardMaterial({ color, flatShading: true, roughness: 1, metalness: 0, ...opts });
@@ -37,9 +44,23 @@ function mat(color, opts = {}) {
 // "au loin" — piège trouvé en testant : un mur gris remplissait l'écran au départ du circuit 2.
 // Toujours prendre le plus grand des deux : sûr d'abord (hors de l'empreinte du tracé), visible
 // ensuite (proche de `fogFar` si l'empreinte du tracé le permet).
-function backdropRadius(bounds, theme, marginBeyondTrack = 40) {
+function backdropRadius(bounds, theme, marginBeyondTrack = 55) {
   const halfExtent = Math.max(bounds.width, bounds.depth) / 2;
   return Math.max(halfExtent + marginBeyondTrack, theme.fogFar * 0.85);
+}
+
+// `buildBillboards`/`buildOverpassSilhouette` (CircuitStructures.js) sont positionnés par une
+// liste de fractions FIXES par circuit (pas un échantillonnage filtré comme `decorSpots` — un
+// panneau publicitaire est placé avec une intention précise, voir CircuitStructures.js) : les
+// exclure une à une plutôt que de leur faire subir le même filtrage que le décor scatté. Retire
+// simplement toute fraction qui tombe dans une plage exclue (tunnel/raccourci) — un panneau en
+// moins ponctuellement est un compromis très inférieur à un panneau planté en pleine trajectoire
+// de raccourci (voir "Audit collisions/placements décor").
+function safeFractions(fractions, sampleCount, ...indexSets) {
+  return fractions.filter((f) => {
+    const i = Math.round(f * sampleCount) % sampleCount;
+    return !indexSets.some((set) => set && set.has(i));
+  });
 }
 
 function seededRandom(seed) {
@@ -51,28 +72,36 @@ function seededRandom(seed) {
   };
 }
 
-// Points d'échantillonnage utilisables pour poser du décor : exclut la zone de départ/arrivée
-// et toute plage couverte par un tunnel (le décor normal n'a pas sa place à l'intérieur — les
-// murs de tunnel en tiennent lieu, voir CircuitStructures.buildTunnel).
-function decorSpots(samples, length, tunnelIndexSet, step = 3) {
+// Points d'échantillonnage utilisables pour poser du décor : exclut la zone de départ/arrivée,
+// toute plage couverte par un tunnel (le décor normal n'a pas sa place à l'intérieur — les murs
+// de tunnel en tiennent lieu, voir CircuitStructures.buildTunnel) ET toute plage de raccourci
+// (voir "Audit collisions/placements décor" — un raccourci ÉLARGIT le corridor roulable bien
+// au-delà de `trackWidth` normal, voir `circuit.wallExtra`/Kart.js ; le décor placé selon la
+// largeur DE BASE s'y retrouvait donc en pleine trajectoire de coupe, jusqu'à ~40m à l'intérieur
+// du corridor réellement roulable pour les raccourcis les plus larges — trouvé par audit headless
+// dédié, pas à l'œil : `scripts/verify-tracks.mjs`, section "Décor vs corridor roulable"). Même
+// patron que `tunnelIndexSet` : le décor normal n'a simplement pas sa place à l'intérieur d'une
+// plage de raccourci, exactement comme dans un tunnel.
+function decorSpots(samples, length, tunnelIndexSet, shortcutIndexSet, step = 3) {
   const spots = [];
   for (let i = 0; i < samples.length; i += step) {
     const s = samples[i];
     if (s.distance < START_CLEARANCE_AHEAD || s.distance > length - START_CLEARANCE_BEHIND) continue;
     if (tunnelIndexSet && tunnelIndexSet.has(i)) continue;
+    if (shortcutIndexSet && shortcutIndexSet.has(i)) continue;
     spots.push({ index: i, sample: s });
   }
   return spots;
 }
 
 export function buildCircuitDecor(scene, group, ctx) {
-  const { samples, up, length, trackWidth, theme, startSample, tunnelIndexSet, bounds } = ctx;
+  const { samples, up, length, trackWidth, theme, startSample, tunnelIndexSet, shortcutIndexSet, bounds } = ctx;
   const rand = seededRandom(theme.seed || 1337);
   const decorGroup = new THREE.Group();
   decorGroup.name = 'decor';
   group.add(decorGroup);
 
-  const args = { samples, up, length, trackWidth, rand, startSample, tunnelIndexSet, bounds, theme };
+  const args = { samples, up, length, trackWidth, rand, startSample, tunnelIndexSet, shortcutIndexSet, bounds, theme };
   if (theme.decorSet === 'urban') buildUrbanDecor(scene, decorGroup, args);
   else if (theme.decorSet === 'night') buildNightDecor(scene, decorGroup, args);
   else buildMountainDecor(scene, decorGroup, args);
@@ -81,7 +110,7 @@ export function buildCircuitDecor(scene, group, ctx) {
 }
 
 // --- MONTAGNE (circuit 2) : pins + rochers + falaises, palette minérale froide ---
-function buildMountainDecor(scene, group, { samples, up, length, trackWidth, rand, tunnelIndexSet, bounds, theme }) {
+function buildMountainDecor(scene, group, { samples, up, length, trackWidth, rand, tunnelIndexSet, shortcutIndexSet, bounds, theme }) {
   // `rockTexture(base)`/`barkTexture(base)` BAKENT déjà la couleur dans le canvas (voir
   // RetroTextures.js) — le matériau garde `color: 0xffffff` pour ne pas re-multiplier la même
   // teinte deux fois (sinon le résultat s'assombrit/se sursature de façon non voulue, piège déjà
@@ -95,7 +124,7 @@ function buildMountainDecor(scene, group, { samples, up, length, trackWidth, ran
   const rockMat = mat(0xffffff, { map: rockTexture(rockColor) });
   const cliffMat = mat(0xffffff, { roughness: 1, map: rockTexture(cliffColor) });
 
-  const spots = decorSpots(samples, length, tunnelIndexSet);
+  const spots = decorSpots(samples, length, tunnelIndexSet, shortcutIndexSet);
   const pineSpots = [];
   const rockSpots = [];
   const cliffSpots = [];
@@ -104,8 +133,12 @@ function buildMountainDecor(scene, group, { samples, up, length, trackWidth, ran
     const side = new THREE.Vector3().crossVectors(up, s.tangent).normalize();
     const steep = Math.abs(s.tangent.y) > 0.28; // section en forte pente -> ambiance falaise
     for (const sign of [1, -1]) {
-      if (rand() < (steep ? 0.25 : 0.45)) continue;
-      const dist = trackWidth / 2 + DECOR_MIN_CLEARANCE + rand() * 7;
+      // Seuils abaissés (0.25/0.45 -> 0.16/0.32) et profondeur de placement élargie (7 -> 10m)
+      // depuis le passage à des routes bien plus larges (voir CLAUDE.md, "REFONTE VISUELLE") : le
+      // dégagement minimal (DECOR_MIN_CLEARANCE + trackWidth/2) a mécaniquement grandi avec la
+      // largeur de piste, sans ça le bas-côté aurait fini plus vide qu'avant plutôt que plus riche.
+      if (rand() < (steep ? 0.16 : 0.32)) continue;
+      const dist = trackWidth / 2 + DECOR_MIN_CLEARANCE + rand() * 10;
       const pos = s.point.clone().addScaledVector(side, sign * dist);
       pos.y = s.point.y;
       if (steep && rand() < 0.5) cliffSpots.push(pos);
@@ -174,25 +207,27 @@ function buildMountainDecor(scene, group, { samples, up, length, trackWidth, ran
   // ajoute le "plan lointain" qui manquait pour une vraie sensation de vallée encaissée. `radius`
   // réglé relativement à `theme.fogFar` — un arrière-plan posé au-delà du brouillard existant
   // (voir SceneSetup.createSceneWithFog) serait entièrement invisible, donc gaspillé.
-  if (bounds && theme) buildMountainBackdrop(scene, bounds, { color: 0x7c8fa0, radius: backdropRadius(bounds, theme) });
+  if (bounds && theme) buildMountainBackdrop(scene, bounds, { color: 0x7c8fa0, radius: backdropRadius(bounds, theme), rand });
 }
 
 // --- URBAIN (circuit 1) : immeubles bas, lampadaires, voitures garées, panneaux, quelques arbres ---
-function buildUrbanDecor(scene, group, { samples, up, length, trackWidth, rand, startSample, tunnelIndexSet, bounds, theme }) {
-  const spots = decorSpots(samples, length, tunnelIndexSet, 5);
+function buildUrbanDecor(scene, group, { samples, up, length, trackWidth, rand, startSample, tunnelIndexSet, shortcutIndexSet, bounds, theme }) {
+  const spots = decorSpots(samples, length, tunnelIndexSet, shortcutIndexSet, 5);
   const buildingPalette = [0xd8c9a3, 0xc9a888, 0xb9c4cc, 0xd9b3a3, 0xc7c7cf];
   const parkedColors = [0xe0483c, 0x3c7fe0, 0xe0d23c, 0xe0e0e0, 0x4caf6a];
   // Une seule texture de façade générée pour tout le circuit, clonée par bâtiment pour ajuster
   // `repeat` (voir CircuitStructures.buildBuilding) — jamais une texture par bâtiment.
   const facadeTex = facadeTexture();
 
-  buildStreetLamps(group, samples, up, { everySamples: 9, trackWidth });
+  buildStreetLamps(group, samples, up, { everySamples: 9, trackWidth, excludeIndexSets: [tunnelIndexSet, shortcutIndexSet] });
 
   let carCount = 0;
   spots.forEach(({ sample: s }, idx) => {
     const side = new THREE.Vector3().crossVectors(up, s.tangent).normalize();
     for (const sign of [1, -1]) {
-      if (rand() < 0.55) continue;
+      // Seuil abaissé (0.55 -> 0.4) depuis le passage à des routes bien plus larges (voir
+      // CLAUDE.md, "REFONTE VISUELLE") — même raison que buildMountainDecor plus haut.
+      if (rand() < 0.4) continue;
       const dist = trackWidth / 2 + DECOR_MIN_CLEARANCE + 3 + rand() * 5;
       const pos = s.point.clone().addScaledVector(side, sign * dist);
       const angle = Math.atan2(s.tangent.x, s.tangent.z);
@@ -218,7 +253,7 @@ function buildUrbanDecor(scene, group, { samples, up, length, trackWidth, rand, 
   });
 
   buildBillboards(group, samples, up, {
-    fractions: [0.18, 0.42, 0.63, 0.85],
+    fractions: safeFractions([0.18, 0.42, 0.63, 0.85], samples.length, tunnelIndexSet, shortcutIndexSet),
     trackWidth,
     colorPairs: [[0xff5252, 0xffd400], [0x4dd2ff, 0x1a1a1a], [0x8c52ff, 0xffffff], [0xff9a3c, 0x1a1a1a]],
   });
@@ -234,21 +269,23 @@ function buildUrbanDecor(scene, group, { samples, up, length, trackWidth, rand, 
   // Skyline lointaine, plus dense/haute que les immeubles proches déjà posés au-dessus —
   // suggère que le circuit traverse un vrai quartier plutôt qu'une poignée de bâtiments isolés.
   // `radius` réglé relativement à `theme.fogFar`, voir buildMountainDecor pour la même remarque.
-  if (bounds && theme) buildSkylineBackdrop(scene, bounds, { color: 0xa8a2b8, radius: backdropRadius(bounds, theme) });
+  if (bounds && theme) buildSkylineBackdrop(scene, bounds, { color: 0xa8a2b8, radius: backdropRadius(bounds, theme), rand });
 }
 
 // --- NOCTURNE (circuit 3) : skyline dense, lumières de ville, autoroute élevée décorative ---
-function buildNightDecor(scene, group, { samples, up, length, trackWidth, rand, startSample, tunnelIndexSet, bounds, theme }) {
-  const spots = decorSpots(samples, length, tunnelIndexSet, 4);
+function buildNightDecor(scene, group, { samples, up, length, trackWidth, rand, startSample, tunnelIndexSet, shortcutIndexSet, bounds, theme }) {
+  const spots = decorSpots(samples, length, tunnelIndexSet, shortcutIndexSet, 4);
   const buildingPalette = [0x2b2f45, 0x323a52, 0x262a3d, 0x353b55];
   const facadeTex = facadeTexture();
 
-  buildStreetLamps(group, samples, up, { everySamples: 8, trackWidth, headColor: 0x8fd0ff });
+  buildStreetLamps(group, samples, up, { everySamples: 8, trackWidth, headColor: 0x8fd0ff, excludeIndexSets: [tunnelIndexSet, shortcutIndexSet] });
 
   spots.forEach(({ sample: s }) => {
     const side = new THREE.Vector3().crossVectors(up, s.tangent).normalize();
     for (const sign of [1, -1]) {
-      if (rand() < 0.4) continue;
+      // Seuil abaissé (0.4 -> 0.28) depuis le passage à des routes bien plus larges (voir
+      // CLAUDE.md, "REFONTE VISUELLE") — même raison que buildMountainDecor/buildUrbanDecor.
+      if (rand() < 0.28) continue;
       const dist = trackWidth / 2 + DECOR_MIN_CLEARANCE + 4 + rand() * 10;
       const pos = s.point.clone().addScaledVector(side, sign * dist);
       buildBuilding(group, pos.x, pos.z, {
@@ -264,24 +301,34 @@ function buildNightDecor(scene, group, { samples, up, length, trackWidth, rand, 
   });
 
   buildBillboards(group, samples, up, {
-    fractions: [0.12, 0.3, 0.5, 0.7, 0.9],
+    fractions: safeFractions([0.12, 0.3, 0.5, 0.7, 0.9], samples.length, tunnelIndexSet, shortcutIndexSet),
     trackWidth,
     colorPairs: [[0xff2d6b, 0x1a1a1a], [0x2de0ff, 0x1a1a1a], [0xffd400, 0x1a1a1a], [0x7a3cff, 0xffffff]],
   });
 
   // Silhouette d'échangeur autoroutier élevé, purement décorative (voir CLAUDE.md, "Portée
-  // assumée" : le tracé reste une seule voie, ceci ne fait pas partie du circuit).
-  buildOverpassSilhouette(group, samples, up, trackWidth);
+  // assumée" : le tracé reste une seule voie, ceci ne fait pas partie du circuit). Décalée hors
+  // d'une plage exclue (tunnel/raccourci) si le point choisi par défaut (fraction 0.58) s'y trouve
+  // — voir "Audit collisions/placements décor" : jamais vérifié avant cet audit, resté correct par
+  // coïncidence jusqu'ici sur les 3 circuits actuels, mais pas garanti pour un futur tracé.
+  buildOverpassSilhouette(group, samples, up, trackWidth, tunnelIndexSet, shortcutIndexSet);
 
   // Skyline lointaine, plus sombre/haute — silhouette de mégapole nocturne au-delà du quartier
   // proche déjà posé ci-dessus (voir CircuitStructures.buildSkylineBackdrop).
-  if (bounds && theme) buildSkylineBackdrop(scene, bounds, { color: 0x16182a, radius: backdropRadius(bounds, theme) });
+  if (bounds && theme) buildSkylineBackdrop(scene, bounds, { color: 0x16182a, radius: backdropRadius(bounds, theme), rand });
 }
 
-function buildOverpassSilhouette(group, samples, up, trackWidth) {
+function buildOverpassSilhouette(group, samples, up, trackWidth, tunnelIndexSet, shortcutIndexSet) {
   // Choisit une portion éloignée du tracé (grande ligne droite typiquement) pour poser une
   // fausse bretelle surélevée qui traverse le champ de vision sans interférer avec la piste.
-  const i = Math.floor(samples.length * 0.58);
+  // Fraction de départ 0.58 : décalée par pas de 1/40e de tour si elle tombe dans une plage
+  // exclue (tunnel/raccourci, voir "Audit collisions/placements décor") plutôt que fixe — un
+  // changement de tracé futur ne doit pas pouvoir la faire atterrir en pleine zone de raccourci
+  // sans que personne ne s'en aperçoive.
+  let i = Math.floor(samples.length * 0.58);
+  const isExcluded = (idx) => (tunnelIndexSet && tunnelIndexSet.has(idx)) || (shortcutIndexSet && shortcutIndexSet.has(idx));
+  let guard = 0;
+  while (isExcluded(i) && guard++ < samples.length) i = (i + Math.round(samples.length / 40)) % samples.length;
   const s = samples[i];
   const side = new THREE.Vector3().crossVectors(up, s.tangent).normalize();
   const offset = trackWidth / 2 + 26;

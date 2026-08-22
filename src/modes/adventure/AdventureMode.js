@@ -9,7 +9,7 @@ import { GameState, States } from '../../game/GameState.js';
 import { ParticleSystem } from '../../game/Particles.js';
 import { AmbientMotes } from '../../game/AmbientMotes.js';
 import { BOSS_NAME } from '../../game/AdventureBoss.js';
-import { getLevel } from './LevelManager.js';
+import { getLevel, nextLevelId } from './LevelManager.js';
 
 const BOSS_HITBOX_RADIUS = 1.1; // rayon de contact pour l'attaque du joueur contre le boss, voir AdventureBoss.js
 const BOSS_VICTORY_DELAY = 1400; // ms — laisse voir/entendre la mort du boss avant la transition (même patron que le FPS)
@@ -92,13 +92,19 @@ export class AdventureMode {
     this.gameState.reset(this.level.startPosition, this.level.totalGems, this.level.startingLives ?? 3);
     this._wasStriking = false;
     this._wasOnGround = true;
+    this._lastBossPhase = 1; // suit AdventureBoss.phase (1-3) pour la musique dynamique du boss
 
     this.onGameOver = null;
     this.onVictory = null;
 
     this.hud.show();
     this.hud.update(this.gameState);
-    this.audio.startMusic();
+    // Une identité musicale par niveau (voir CLAUDE.md, "Identité musicale par niveau
+    // (Aventure)") : `levelId` ('jungle'/'sewers'/'space'/'temple') EST directement la clé de
+    // thème dans MusicEngine.js — un futur niveau n'a donc besoin que d'un thème du même nom,
+    // rien à câbler ici. Le combat de boss (thème 'boss') prend le relais via une transition
+    // propre à son activation, voir update() ci-dessous.
+    this.audio.startMusic(this.levelId);
   }
 
   _killPlayer(reason) {
@@ -126,7 +132,6 @@ export class AdventureMode {
 
   _endGame(victory) {
     this.gameState.state = victory ? States.VICTORY : States.GAME_OVER;
-    this.audio.stopMusic();
     this.hud.hide();
     const payload = {
       gems: this.gameState.gems,
@@ -135,10 +140,23 @@ export class AdventureMode {
       hasCrystal: this.gameState.hasCrystal,
     };
     if (victory) {
-      this.audio.victory();
+      // Fondu plutôt qu'une coupure nette (voir CLAUDE.md, "Transitions") : `stopMusic()` seul
+      // couperait la musique du niveau/boss à l'instant pile où la fanfare/le jingle démarre.
+      this.audio.fadeOutMusic(0.6);
+      // Dernier niveau de la séquence (`nextLevelId` === null, aujourd'hui uniquement le Temple
+      // après son boss, voir LevelManager.LEVEL_ORDER) : jingle dédié "campagne terminée" (voir
+      // CLAUDE.md point 9), plus riche que la simple fanfare `victory()` jouée sur chaque niveau
+      // intermédiaire — celle-ci reste inchangée pour ne pas perdre son rôle de feedback courant.
+      if (!nextLevelId(this.levelId)) {
+        this.audio.playVictoryJingle();
+      } else {
+        this.audio.victory();
+      }
       if (this.onVictory) this.onVictory(payload);
-    } else if (this.onGameOver) {
-      this.onGameOver(payload);
+    } else {
+      this.audio.fadeOutMusic(0.5);
+      this.audio.playGameOverJingle();
+      if (this.onGameOver) this.onGameOver(payload);
     }
   }
 
@@ -336,12 +354,24 @@ export class AdventureMode {
           boss.activate();
           this.audio.bossRoar();
           this.hud.showMessage('LE GARDIEN S\'ÉVEILLE !');
+          // Transition musicale propre NIVEAU -> BOSS (voir CLAUDE.md, "Transitions") : fondu
+          // plutôt qu'un changement brutal de morceau en plein milieu de l'action.
+          this.audio.transitionToMusic('boss', { fadeOut: 0.5, fadeIn: 0.6 });
         }
       }
 
       boss.update(dt, this.player.position, this.level.platforms);
       this.gameState.boss = boss.active && boss.alive ? { name: BOSS_NAME, health: boss.health, maxHealth: boss.maxHealth } : null;
       this.hud.update(this.gameState);
+
+      // Musique de boss dynamique (voir CLAUDE.md point 6) : `boss.phase` (1-3, dérivée du % de
+      // vie restant, voir AdventureBoss.js) ne peut que monter — on se contente donc de propager
+      // le changement une fois détecté, jamais de le redemander à chaque frame (couche ajoutée
+      // EN PLACE dans la boucle en cours, pas de redémarrage/transition ici).
+      if (boss.active && boss.alive && boss.phase !== this._lastBossPhase) {
+        this._lastBossPhase = boss.phase;
+        this.audio.setIntensity(boss.phase);
+      }
 
       // Dégâts joueur -> boss : réutilise EXACTEMENT `player.attackHitbox`/`attackHasHit`
       // (déjà utilisés contre les ennemis normaux, voir la boucle `this.enemies` plus haut) —

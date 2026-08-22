@@ -3,8 +3,28 @@
 // dans l'ordre), tours, chronomètre, classement.
 
 export const TOTAL_LAPS = 3;
-const CHECKPOINT_RADIUS = 6;
-const FINISH_RADIUS = 5;
+// Relevé de 6 à 10m (voir CLAUDE.md, "REFONTE GAMEPLAY KARTING" — circuits bien plus grands/
+// rapides, virages plus techniques) : un checkpoint posé sur/près de l'apex d'un virage serré
+// (ex. l'épingle d'un raccourci en presqu'île, voir tracks/track3.js) peut légitimement se
+// retrouver à plus de 6m de la trajectoire de course RÉELLE d'un kart qui coupe l'intérieur du
+// virage — un comportement de pilotage tout à fait normal, pas une triche. Trouvé par
+// simulation headless (l'IA "aggressive"/"balanced"/"steady" ne parvenait jamais à valider un
+// checkpoint précis sur le circuit Nocturne malgré une conduite propre, aucun mur touché — voir
+// scripts/verify-tracks.mjs) plutôt qu'en relisant le tracé. Reste largement sous la distance de
+// n'importe quel raccourci authoré (>20m, voir `trackDef.shortcuts`) : l'anti-triche par ordre
+// des checkpoints n'est donc pas affaibli, seulement rendu tolérant à une vraie trajectoire de
+// course.
+//
+// Relevé une 2e fois (10->13m) lors de la refonte du drift ("REFONTE DRIFT #3") : le checkpoint
+// juste après l'atterrissage du raccourci de piste 1 (fraction 0.575, ~26m après la sortie du
+// raccourci à 0.5625) était manqué de 39cm par une IA au comportement de drift pourtant correct
+// et non fautif (trouvé par la même méthode — simulation headless d'un tour complet, voir
+// scripts/verify-tracks.mjs — pas en rejouant au clavier) : un nouveau modèle de drift change
+// légèrement la trajectoire de sortie/récupération après un saut, et ce checkpoint précis était
+// déjà à la limite avec l'ancien modèle. Toujours largement sous la distance de n'importe quel
+// raccourci authoré (>=20m, voir `trackDef.shortcuts`) : l'anti-triche reste intact.
+const CHECKPOINT_RADIUS = 13;
+const FINISH_RADIUS = 8;
 
 export class RaceManager {
   constructor(circuit, racers) {

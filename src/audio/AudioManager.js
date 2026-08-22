@@ -130,6 +130,19 @@ export class AudioManager {
     src.stop(ctx.currentTime + duration + 0.02);
   }
 
+  // Buffer de bruit blanc RÉUTILISABLE en boucle (`loop = true` côté appelant) — contrairement
+  // à `_noiseHit`, qui crée un buffer jetable pour un seul tir court. Sert au rumble hors-piste
+  // du moteur (voir startEngine ci-dessous) : une seule boucle de 0.5s tenue vivante pour toute
+  // la course plutôt qu'un nouveau `AudioBufferSourceNode` par frame.
+  _noiseLoopBuffer(duration) {
+    const ctx = this._ensureContext();
+    const length = Math.max(1, Math.floor(ctx.sampleRate * duration));
+    const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < length; i++) data[i] = Math.random() * 2 - 1;
+    return buffer;
+  }
+
   // --- SFX gameplay ---
   jump() {
     this._tone(440, 0.15, 'square', 0.12);
@@ -211,8 +224,15 @@ export class AudioManager {
   }
 
   // Moteur continu du kart joueur, pitch/gain liés à la vitesse (voir CLAUDE.md, section
-  // Karting / Vitesse) — un seul oscillateur tenu vivant pour la durée de la course
-  // (start/update/stop), pas un son déclenché par frame comme le reste des SFX de ce fichier.
+  // Karting / Vitesse) — 3 voix tenues vivantes pour la durée de la course (start/update/stop),
+  // pas un son déclenché par frame comme le reste des SFX de ce fichier :
+  //  - `osc`/`lp`/`gain` : le moteur principal (inchangé) ;
+  //  - `boostOsc`/`boostGain` : une octave au-dessus, silencieuse hors boost — un vrai "whine"
+  //    distinct pendant un boost plutôt qu'un simple gain plus fort sur le moteur principal
+  //    (voir CLAUDE.md, "MOTEUR ET MUSIQUE" — "son différent pendant un boost") ;
+  //  - `rumbleSrc`/`rumbleGain` : bruit filtré grave en boucle, silencieux sur piste — retour
+  //    audible "je roule hors piste" en plus du ralentissement physique et de la poussière
+  //    visuelle (voir "passage sur les surfaces").
   startEngine() {
     const ctx = this._ensureContext();
     if (this._engine) return;
@@ -226,25 +246,86 @@ export class AudioManager {
     gain.gain.value = 0.0001;
     osc.connect(lp).connect(gain).connect(this.sfxGainNode);
     osc.start();
-    this._engine = { osc, gain, lp };
+
+    const boostOsc = ctx.createOscillator();
+    boostOsc.type = 'sawtooth';
+    boostOsc.frequency.value = 110;
+    const boostGain = ctx.createGain();
+    boostGain.gain.value = 0.0001;
+    boostOsc.connect(boostGain).connect(this.sfxGainNode);
+    boostOsc.start();
+
+    const rumbleSrc = ctx.createBufferSource();
+    rumbleSrc.buffer = this._noiseLoopBuffer(0.5);
+    rumbleSrc.loop = true;
+    const rumbleFilter = ctx.createBiquadFilter();
+    rumbleFilter.type = 'bandpass';
+    rumbleFilter.frequency.value = 140;
+    rumbleFilter.Q.value = 0.7;
+    const rumbleGain = ctx.createGain();
+    rumbleGain.gain.value = 0.0001;
+    rumbleSrc.connect(rumbleFilter).connect(rumbleGain).connect(this.sfxGainNode);
+    rumbleSrc.start();
+
+    this._engine = { osc, gain, lp, boostOsc, boostGain, rumbleGain, rumbleSrc };
   }
 
-  // `speedRatio` in [0, 1] : vitesse actuelle / vitesse max du kart joueur.
-  updateEngine(speedRatio) {
+  // `speedRatio` in [0, 1]. `boosting`/`offTrack` : état courant du kart joueur (voir
+  // KartingMode.js) — piloté frame par frame, jamais mémorisé ici.
+  updateEngine(speedRatio, { boosting = false, offTrack = false } = {}) {
     if (!this._engine || !this.ctx) return;
     const r = Math.max(0, Math.min(1, speedRatio));
     const now = this.ctx.currentTime;
-    this._engine.osc.frequency.setTargetAtTime(55 + r * 190, now, 0.06);
+    this._engine.osc.frequency.setTargetAtTime(55 + r * 190 + (boosting ? 55 : 0), now, 0.06);
     this._engine.lp.frequency.setTargetAtTime(280 + r * 900, now, 0.06);
-    this._engine.gain.gain.setTargetAtTime(0.045 + r * 0.05, now, 0.06);
+    this._engine.gain.gain.setTargetAtTime(0.045 + r * 0.05 + (boosting ? 0.02 : 0), now, 0.06);
+
+    this._engine.boostOsc.frequency.setTargetAtTime(110 + r * 260, now, 0.06);
+    this._engine.boostGain.gain.setTargetAtTime(boosting ? 0.05 : 0.0001, now, 0.05);
+
+    this._engine.rumbleGain.gain.setTargetAtTime(offTrack && r > 0.15 ? 0.05 : 0.0001, now, 0.08);
   }
 
   stopEngine() {
     if (!this._engine || !this.ctx) return;
-    const { osc, gain } = this._engine;
-    gain.gain.setTargetAtTime(0.0001, this.ctx.currentTime, 0.05);
-    osc.stop(this.ctx.currentTime + 0.3);
+    const { osc, gain, boostOsc, boostGain, rumbleSrc, rumbleGain } = this._engine;
+    const t = this.ctx.currentTime;
+    gain.gain.setTargetAtTime(0.0001, t, 0.05);
+    boostGain.gain.setTargetAtTime(0.0001, t, 0.05);
+    rumbleGain.gain.setTargetAtTime(0.0001, t, 0.05);
+    osc.stop(t + 0.3);
+    boostOsc.stop(t + 0.3);
+    rumbleSrc.stop(t + 0.3);
     this._engine = null;
+  }
+
+  // Sons Karting additionnels (voir CLAUDE.md, "SFX Karting — revue audio") : freinage appuyé,
+  // missile/piège qui touche le joueur, bouclier qui absorbe un effet, entrée en dernier tour.
+  brakeScreech() {
+    this._noiseHit(0.22, 0.07, 2600, 'bandpass');
+  }
+
+  powerUpHit() {
+    this._tone(200, 0.12, 'sawtooth', 0.12);
+    this._noiseHit(0.1, 0.08, 1200, 'lowpass');
+  }
+
+  shieldBlock() {
+    this._tone(700, 0.06, 'triangle', 0.12);
+    this._tone(1050, 0.08, 'triangle', 0.1, 0.04);
+  }
+
+  lastLap() {
+    this._tone(660, 0.1, 'square', 0.13);
+    this._tone(880, 0.14, 'square', 0.13, 0.09);
+  }
+
+  // Kart ramené à sa dernière position sûre après s'être trop égaré (voir Kart.js,
+  // "Sécurité anti-perte") — un bref "wobble" descendant, ni alarmant ni une pénalité sonore
+  // agressive (ça reste un filet de sécurité, pas une faute grave).
+  kartReset() {
+    this._tone(500, 0.08, 'triangle', 0.11);
+    this._tone(350, 0.12, 'triangle', 0.1, 0.07);
   }
 
   // Fanfare de victoire au championnat (un-shot, pas un 5e morceau MusicEngine — voir
@@ -397,8 +478,87 @@ export class AudioManager {
     this.music.start(track);
   }
 
+  // Défensif : annule tout fondu/transition en cours (voir transitionToMusic/fadeOutMusic) et
+  // remet le gain musique à son niveau normal AVANT de couper — sans ça, quitter un niveau en
+  // pleine transition (ex. juste après l'activation du boss) laisserait un `setTimeout` en
+  // attente déclencher plus tard le démarrage d'un track qui n'a plus lieu d'être, ou le gain
+  // pourrait rester bloqué proche de 0 pour la musique du mode suivant.
   stopMusic() {
+    if (this._transitionTimer) {
+      clearTimeout(this._transitionTimer);
+      this._transitionTimer = null;
+    }
+    if (this.ctx && this.musicGainNode) {
+      this.musicGainNode.gain.cancelScheduledValues(this.ctx.currentTime);
+      this.musicGainNode.gain.setValueAtTime(this.musicVolume, this.ctx.currentTime);
+    }
     if (this.music) this.music.stop();
+  }
+
+  // Fondu propre vers le silence, sans changer de morceau (voir CLAUDE.md, "Transitions") —
+  // utilisé en fin de niveau Aventure (victoire/game over) pour éviter la coupure brutale que
+  // `stopMusic()` seul produirait. Le gain est remis à `musicVolume` juste après le stop (voir
+  // même raisonnement que `stopMusic`) : silencieux puisque plus rien ne joue, mais prêt pour
+  // le prochain `startMusic()`/`transitionToMusic()`.
+  fadeOutMusic(duration = 0.5) {
+    const ctx = this._ensureContext();
+    const now = ctx.currentTime;
+    this.musicGainNode.gain.cancelScheduledValues(now);
+    this.musicGainNode.gain.setValueAtTime(this.musicGainNode.gain.value, now);
+    this.musicGainNode.gain.linearRampToValueAtTime(0.0001, now + duration);
+    if (this._transitionTimer) clearTimeout(this._transitionTimer);
+    this._transitionTimer = setTimeout(() => {
+      this._transitionTimer = null;
+      if (this.music) this.music.stop();
+      if (this.ctx && this.musicGainNode) this.musicGainNode.gain.setValueAtTime(this.musicVolume, this.ctx.currentTime);
+    }, duration * 1000);
+  }
+
+  // Transition propre entre deux morceaux (voir CLAUDE.md, "Transitions" — ex. NIVEAU -> BOSS) :
+  // fondu vers le silence, changement de track, fondu vers `musicVolume`. Jamais de coupure/clic
+  // audible ni de redémarrage "à froid" en plein volume.
+  transitionToMusic(track, { fadeOut = 0.5, fadeIn = 0.5 } = {}) {
+    const ctx = this._ensureContext();
+    const now = ctx.currentTime;
+    this.musicGainNode.gain.cancelScheduledValues(now);
+    this.musicGainNode.gain.setValueAtTime(this.musicGainNode.gain.value, now);
+    this.musicGainNode.gain.linearRampToValueAtTime(0.0001, now + fadeOut);
+    if (this._transitionTimer) clearTimeout(this._transitionTimer);
+    this._transitionTimer = setTimeout(() => {
+      this._transitionTimer = null;
+      this.music.start(track);
+      const t2 = this.ctx.currentTime;
+      this.musicGainNode.gain.cancelScheduledValues(t2);
+      this.musicGainNode.gain.setValueAtTime(0.0001, t2);
+      this.musicGainNode.gain.linearRampToValueAtTime(this.musicVolume, t2 + fadeIn);
+    }, fadeOut * 1000);
+  }
+
+  // Ajuste les couches du thème EN PLACE, sans redémarrer la boucle (voir MusicEngine.setIntensity)
+  // — combat de boss Aventure (1-3, voir AdventureBoss.phase) ou dernier tour Karting (1-2).
+  // No-op si le thème en cours ne lit pas ce niveau.
+  setIntensity(level) {
+    if (this.music) this.music.setIntensity(level);
+  }
+
+  // Jingle de victoire de campagne (voir CLAUDE.md point 9) et de game over (point 10) — courts,
+  // hors boucle, jouent sur le bus MUSIQUE (respectent le volume musique, pas SFX) via le même
+  // AudioContext partagé.
+  playVictoryJingle() {
+    this._ensureContext();
+    this.music.playOneShot('victory');
+  }
+
+  playGameOverJingle() {
+    this._ensureContext();
+    this.music.playOneShot('gameover');
+  }
+
+  // Victoire d'une course Karting (1re place, voir KartingMode.js) — voir CLAUDE.md point 8 :
+  // arcade/funk/électronique, volontairement différent du jingle de victoire Aventure.
+  playKartingVictoryJingle() {
+    this._ensureContext();
+    this.music.playOneShot('kartingVictory');
   }
 
   pauseMusic() {

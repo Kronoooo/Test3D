@@ -40,7 +40,13 @@ export function buildRibbonStrip(samples, indices, up, { halfWidth, offsetY, mat
     normals.push(0, -1, 0, 0, -1, 0); // face vers le bas (plafond)
     if (k < indices.length - 1) {
       const a = k * 2, b = k * 2 + 1, c = k * 2 + 2, d = k * 2 + 3;
-      indexArr.push(a, b, c, b, d, c);
+      // Ordre (a,c,b, b,c,d) — pas (a,b,c, b,d,c) : le winding inverse rendait le plafond FACE
+      // CACHÉE (culling) vu depuis EN DESSOUS, alors que `normals` déclare (0,-1,0) et que c'est
+      // précisément le point de vue à l'intérieur du tunnel — trouvé par raycast direct vertical
+      // (voir CLAUDE.md "TOIT DE TUNNEL" / docs/architecture.md). Confirmé : le "trou" au-dessus
+      // du tunnel signalé n'était pas une géométrie manquante mais un plafond bien présent, juste
+      // invisible depuis le seul point de vue qui compte.
+      indexArr.push(a, c, b, b, c, d);
     }
   }
   const geo = new THREE.BufferGeometry();
@@ -60,7 +66,18 @@ export function buildTunnel(group, samples, up, { fromFraction, toFraction, trac
   const indices = sampleRangeIndices(samples, fromFraction, toFraction);
   if (indices.length < 2) return indices;
 
-  const wallHeight = 4.4;
+  // Hauteur relevée (4.4 -> 7.5, voir CLAUDE.md "TUNNELS LISIBLES") : trouvée en vérifiant
+  // visuellement (capture d'écran headless, voir skill testing) que la CAMÉRA troisième personne
+  // (KartingMode : distance 9-12.5 selon la vitesse, pitch 0.32, targetOffset.y 1.4, voir
+  // ThirdPersonCamera.js) se retrouve à ~4.2-5.3m de haut en jeu normal — quasiment au ras de
+  // l'ancien plafond à 4.4m. La caméra n'a alors presque plus de marge sous le plafond ; son
+  // raycast anti-clipping (ThirdPersonCamera.update()) part du kart et ne DÉTECTE le plafond que
+  // s'il croise réellement le rayon, ce qui n'était quasiment jamais le cas ici (le rayon reste
+  // tout juste SOUS 4.4 sur tout son trajet quand la route est plate) — la caméra flirtait donc en
+  // permanence avec le plafond au lieu d'être clairement dessous, un vrai contributeur à
+  // "je distingue très mal le tracé" en plus de l'éclairage (voir plus bas). 7.5m garde une marge
+  // confortable même au zoom manuel maximal (maxDistance=15 -> caméra à ~6.1m).
+  const wallHeight = 7.5;
   const wallMat = mat(wallColor, { roughness: 1 });
   const wallGeo = new THREE.BoxGeometry(0.35, wallHeight, 2.4);
   const wallMesh = new THREE.InstancedMesh(wallGeo, wallMat, indices.length * 2);
@@ -90,18 +107,105 @@ export function buildTunnel(group, samples, up, { fromFraction, toFraction, trac
   });
   group.add(roofMesh);
 
-  // Lumières intérieures chaudes, espacées, sans ombre (coût contrôlé) — juste assez pour que
-  // le tunnel ne soit pas un couloir uniformément noir.
-  const lightStep = Math.max(1, Math.floor(indices.length / 5));
-  for (let k = 0; k < indices.length; k += lightStep) {
-    const s = samples[indices[k]];
-    const light = new THREE.PointLight(lightColor, 1.1, 14);
+  // Éclairage intérieur (voir CLAUDE.md "TUNNELS LISIBLES") — deux mécanismes COMPLÉMENTAIRES,
+  // pas redondants :
+  // 1) des PointLight espacées par DISTANCE RÉELLE le long du tunnel (voir LIGHT_SPACING_METERS,
+  //    pas un compte fixe divisé sur la plage comme avant cette passe — un tunnel deux fois plus
+  //    long avait alors le même nombre de lumières, donc deux fois plus de vide entre elles),
+  //    avec une intensité/portée recalibrées pour l'éclairage physiquement correct de Three.js
+  //    (intensité en candela, chute au carré de la distance — voir docs/audit-2026-08-libs.md,
+  //    "WebGLRenderer.useLegacyLights non configuré" : l'ancienne valeur 1.1 avait été calée à
+  //    l'œil sous l'ancien modèle "legacy" non-physique, jamais revisitée après le passage de
+  //    Three.js au défaut physique — r155+, ce qui la rendait quasi invisible au-delà de 2-3m,
+  //    la cause racine du tunnel "presque noir"). Recalibrée ICI, localement à ces lumières,
+  //    plutôt qu'en activant `useLegacyLights` globalement dans SceneSetup.js : l'audit avait
+  //    délibérément écarté ce changement global (risque de régression sur TOUTES les PointLight
+  //    du jeu — phares, lueur de boost/drift, torches... — pour un symptôme localisé aux
+  //    tunnels). `decay: 2` explicite = valeur physique par défaut, volontairement PAS touchée
+  //    (la doc Three.js déconseille d'y toucher pour un rendu physiquement correct) : la
+  //    recalibration passe entièrement par `intensity`/`distance`, pas par le modèle de chute.
+  // 2) une bande émissive au sol près de chaque mur (voir buildTunnelGuideStripes ci-dessous) en
+  //    MeshBasicMaterial — ignore entièrement l'éclairage de la scène, donc TOUJOURS visible à sa
+  //    pleine couleur : filet de sécurité structurel contre toute zone totalement noire (même si
+  //    la calibration des PointLight ci-dessus s'avérait un jour insuffisante), et repère nette de
+  //    la trajectoire dans les virages à haute vitesse ("repères visuels pour anticiper les
+  //    virages", voir CLAUDE.md).
+  // Un caisson + une lentille émissive (InstancedMesh, même patron que buildStreetLamps plus bas)
+  // matérialisent chaque PointLight : avant cette passe, ces lumières n'avaient AUCUNE
+  // représentation visuelle (des sources invisibles) — en plus d'ancrer le rythme visuel demandé
+  // ("sources lumineuses espacées régulièrement"), ça donne un repère fiable même si le joueur
+  // passe sous une lumière trop vite pour percevoir l'éclairement lui-même.
+  const tunnelStart = samples[indices[0]].distance;
+  const tunnelEnd = samples[indices[indices.length - 1]].distance;
+  const tunnelLength = Math.max(1, tunnelEnd - tunnelStart);
+  const LIGHT_SPACING_METERS = 9;
+  const lightCount = Math.max(2, Math.round(tunnelLength / LIGHT_SPACING_METERS));
+  const housingMat = mat(0x1c1c22, { roughness: 0.8 });
+  const lensMat = mat(lightColor, { emissive: lightColor, emissiveIntensity: 1.4 });
+  const housingGeo = new THREE.BoxGeometry(2.2, 0.22, 0.9);
+  const lensGeo = new THREE.BoxGeometry(1.6, 0.06, 0.55);
+  const housingMesh = new THREE.InstancedMesh(housingGeo, housingMat, lightCount);
+  const lensMesh = new THREE.InstancedMesh(lensGeo, lensMat, lightCount);
+  const fixtureDummy = new THREE.Object3D();
+  for (let k = 0; k < lightCount; k++) {
+    const f = (k + 0.5) / lightCount;
+    const idx = indices[Math.min(indices.length - 1, Math.round(f * indices.length))];
+    const s = samples[idx];
+    const angle = Math.atan2(s.tangent.x, s.tangent.z);
+
+    const light = new THREE.PointLight(lightColor, 70, 26, 2);
     light.castShadow = false;
-    light.position.set(s.point.x, s.point.y + wallHeight - 0.6, s.point.z);
+    light.position.set(s.point.x, s.point.y + wallHeight - 0.35, s.point.z);
     group.add(light);
+
+    fixtureDummy.rotation.set(0, angle, 0);
+    fixtureDummy.position.set(s.point.x, s.point.y + wallHeight - 0.18, s.point.z);
+    fixtureDummy.updateMatrix();
+    housingMesh.setMatrixAt(k, fixtureDummy.matrix);
+    fixtureDummy.position.set(s.point.x, s.point.y + wallHeight - 0.32, s.point.z);
+    fixtureDummy.updateMatrix();
+    lensMesh.setMatrixAt(k, fixtureDummy.matrix);
   }
+  housingMesh.instanceMatrix.needsUpdate = true;
+  lensMesh.instanceMatrix.needsUpdate = true;
+  group.add(housingMesh, lensMesh);
+
+  group.add(buildTunnelGuideStripes(samples, indices, up, { trackWidth, color: lightColor }));
 
   return indices;
+}
+
+// Bande fine émissive au ras du sol, près de chaque mur — voir buildTunnel ci-dessus, point 2.
+// MeshBasicMaterial délibérément (ignore l'éclairage de scène, donc toujours visible à sa pleine
+// couleur quels que soient les réglages des PointLight/l'ambiance du thème) : garantie
+// structurelle contre une zone totalement noire, pas seulement un réglage d'intensité qui
+// pourrait un jour redevenir insuffisant (tunnel plus long, thème encore plus sombre...).
+function buildTunnelGuideStripes(samples, indices, up, { trackWidth, color }) {
+  const group = new THREE.Group();
+  const stripeMat = new THREE.MeshBasicMaterial({ color });
+  const stripeHalfWidth = 0.12;
+  const inset = trackWidth / 2 - 0.4; // juste en retrait des bordures, bien dans le regard du joueur
+  for (const sign of [1, -1]) {
+    const positions = [];
+    const indexArr = [];
+    for (let k = 0; k < indices.length; k++) {
+      const s = samples[indices[k]];
+      const side = new THREE.Vector3().crossVectors(up, s.tangent).normalize();
+      const center = s.point.clone().addScaledVector(side, sign * inset);
+      const left = center.clone().addScaledVector(side, stripeHalfWidth);
+      const right = center.clone().addScaledVector(side, -stripeHalfWidth);
+      positions.push(left.x, left.y + 0.04, left.z, right.x, right.y + 0.04, right.z);
+      if (k < indices.length - 1) {
+        const a = k * 2, b = k * 2 + 1, c = k * 2 + 2, d = k * 2 + 3;
+        indexArr.push(a, b, c, b, d, c);
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setIndex(indexArr);
+    group.add(new THREE.Mesh(geo, stripeMat));
+  }
+  return group;
 }
 
 // Pont : pylônes de soutien visuels sous le tracé (le tracé lui-même reste une seule voie, pas
@@ -135,13 +239,20 @@ export function buildBridgePylons(group, samples, up, { fromFraction, toFraction
 
 // Lampadaires alternés le long du tracé (pas de PointLight par lampadaire — trop coûteux en
 // grand nombre — juste une tête émissive, cohérent avec l'éclairage "arcade" du reste du jeu).
-export function buildStreetLamps(group, samples, up, { everySamples = 10, trackWidth, poleColor = 0x2b2b33, headColor = 0xfff3c4 }) {
+// `excludeIndexSets` (optionnel, voir CircuitDecor.js "Audit collisions/placements décor") :
+// tunnel (déjà son propre éclairage dédié, voir buildTunnel) et raccourci (corridor élargi par
+// `wallExtra` bien au-delà de `trackWidth` — un lampadaire placé selon la largeur DE BASE s'y
+// retrouvait en pleine trajectoire de coupe, comme le reste du décor).
+export function buildStreetLamps(group, samples, up, { everySamples = 10, trackWidth, poleColor = 0x2b2b33, headColor = 0xfff3c4, excludeIndexSets = [] }) {
   const poleMat = mat(poleColor);
   const headMat = mat(headColor, { emissive: headColor, emissiveIntensity: 0.8 });
   const poleGeo = new THREE.CylinderGeometry(0.12, 0.16, 5, 6);
   const headGeo = new THREE.SphereGeometry(0.35, 6, 5);
   const spots = [];
-  for (let i = 0; i < samples.length; i += everySamples) spots.push({ i, sign: (i / everySamples) % 2 === 0 ? 1 : -1 });
+  for (let i = 0; i < samples.length; i += everySamples) {
+    if (excludeIndexSets.some((set) => set && set.has(i))) continue;
+    spots.push({ i, sign: (i / everySamples) % 2 === 0 ? 1 : -1 });
+  }
   const poleMesh = new THREE.InstancedMesh(poleGeo, poleMat, spots.length);
   const headMesh = new THREE.InstancedMesh(headGeo, headMat, spots.length);
   poleMesh.castShadow = true;
@@ -306,19 +417,24 @@ export function buildParkedCar(group, x, z, angle, color) {
 // Montagnes lointaines (circuit 2, silhouette de vallée encaissée). `radius` DEVRAIT être réglé
 // par l'appelant relativement à `theme.fogFar` (voir CircuitDecor.js) : un arrière-plan posé
 // au-delà du brouillard est un arrière-plan invisible, purement gaspillé.
-export function buildMountainBackdrop(scene, bounds, { color = 0x6b7f8f, count = 20, radius } = {}) {
+// `rand` (voir "Audit collisions/placements décor") : un générateur SEEDÉ (voir `seededRandom`,
+// CircuitDecor.js), jamais `Math.random()` brut — la position de cet arrière-plan participe à
+// l'audit permanent de `scripts/verify-tracks.mjs` (décor vs corridor roulable réel), qui doit
+// rester REPRODUCTIBLE d'une exécution à l'autre pour être un filet de sécurité fiable. `Math.random`
+// reste la valeur par défaut (compat) mais CircuitDecor.js passe toujours son `rand` seedé.
+export function buildMountainBackdrop(scene, bounds, { color = 0x6b7f8f, count = 20, radius, rand = Math.random } = {}) {
   const baseRadius = radius ?? Math.max(bounds.width, bounds.depth) / 2 + 55;
   const geo = new THREE.ConeGeometry(1, 1, 5);
   const mesh = new THREE.InstancedMesh(geo, mat(color, { fog: true }), count);
   const dummy = new THREE.Object3D();
   for (let i = 0; i < count; i++) {
-    const angle = (i / count) * Math.PI * 2 + (Math.random() - 0.5) * 0.2;
-    const r = baseRadius + Math.random() * 45;
-    const height = 70 + Math.random() * 90;
-    const width = 45 + Math.random() * 55;
+    const angle = (i / count) * Math.PI * 2 + (rand() - 0.5) * 0.2;
+    const r = baseRadius + rand() * 45;
+    const height = 70 + rand() * 90;
+    const width = 45 + rand() * 55;
     dummy.position.set(bounds.centerX + Math.cos(angle) * r, height / 2 - 12, bounds.centerZ + Math.sin(angle) * r);
     dummy.scale.set(width, height, width);
-    dummy.rotation.y = Math.random() * Math.PI;
+    dummy.rotation.y = rand() * Math.PI;
     dummy.updateMatrix();
     mesh.setMatrixAt(i, dummy.matrix);
   }
@@ -328,17 +444,17 @@ export function buildMountainBackdrop(scene, bounds, { color = 0x6b7f8f, count =
 }
 
 // Skyline lointaine (circuits 1/3, silhouette de ville au-delà du décor proche déjà posé).
-// Même remarque sur `radius` que `buildMountainBackdrop` ci-dessus.
-export function buildSkylineBackdrop(scene, bounds, { color = 0x2b2f45, count = 16, radius } = {}) {
+// Même remarque sur `radius`/`rand` que `buildMountainBackdrop` ci-dessus.
+export function buildSkylineBackdrop(scene, bounds, { color = 0x2b2f45, count = 16, radius, rand = Math.random } = {}) {
   const baseRadius = radius ?? Math.max(bounds.width, bounds.depth) / 2 + 45;
   const geo = new THREE.BoxGeometry(1, 1, 1);
   const mesh = new THREE.InstancedMesh(geo, mat(color, { fog: true }), count);
   const dummy = new THREE.Object3D();
   for (let i = 0; i < count; i++) {
-    const angle = (i / count) * Math.PI * 2 + (Math.random() - 0.5) * 0.15;
-    const r = baseRadius + Math.random() * 55;
-    const height = 35 + Math.random() * 65;
-    const width = 12 + Math.random() * 16;
+    const angle = (i / count) * Math.PI * 2 + (rand() - 0.5) * 0.15;
+    const r = baseRadius + rand() * 55;
+    const height = 35 + rand() * 65;
+    const width = 12 + rand() * 16;
     dummy.position.set(bounds.centerX + Math.cos(angle) * r, height / 2, bounds.centerZ + Math.sin(angle) * r);
     dummy.scale.set(width, height, width);
     dummy.updateMatrix();

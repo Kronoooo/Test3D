@@ -414,6 +414,37 @@ button:active {
   background: rgba(255, 212, 0, 0.12);
 }
 
+/* Détail tour par tour du joueur (voir CLAUDE.md point 19, "LAP 1/2/3 + TOTAL") — même style de
+   ligne que .race-result-row, en plus compact (que des temps, pas de classement). */
+.lap-breakdown {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  min-width: 16rem;
+  max-width: 90vw;
+  margin-top: 0.6rem;
+}
+.lap-breakdown:empty {
+  display: none;
+}
+.lap-breakdown-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 1.5rem;
+  padding: 0.3rem 0.9rem;
+  background: rgba(255, 255, 255, 0.04);
+  border: 2px solid #2a2650;
+  font-size: 0.85rem;
+}
+.lap-breakdown-row.is-total {
+  border-color: #4dd2ff;
+  background: rgba(77, 210, 255, 0.1);
+  font-weight: bold;
+}
+.lap-breakdown-row.is-best {
+  border-color: #ffd400;
+}
+
 /* --- Options Audio --- */
 .audio-rows {
   display: flex;
@@ -1644,6 +1675,22 @@ html[data-mobile="true"] .fps-hud-bottom {
 }
 .mobile-btn-quaternary.pressed {
   background: rgba(255, 212, 0, 0.85);
+}
+
+/* 5e bouton (voir CLAUDE.md, "REFONTE GAMEPLAY KARTING" — saut) : au-dessus du cluster
+   primary/secondary/tertiary/quaternary, centré entre tertiary et quaternary plutôt qu'un 5e
+   coin qui empiéterait sur la zone de caméra tactile. */
+.mobile-btn-quinary {
+  width: clamp(48px, 11vw, 64px);
+  height: clamp(48px, 11vw, 64px);
+  font-size: clamp(0.55rem, 1.5vw, 0.7rem);
+  right: calc(4.8rem + var(--safe-r));
+  bottom: calc(11.2rem + var(--safe-b));
+  background: rgba(120, 230, 130, 0.55);
+  box-shadow: 4px 4px 0 rgba(20, 90, 30, 0.55);
+}
+.mobile-btn-quinary.pressed {
+  background: rgba(120, 230, 130, 0.85);
 }
 
 .mobile-btn-weapon1,

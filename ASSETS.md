@@ -40,21 +40,34 @@ jour (licence CC0/domaine public/redistribution explicitement autorisée uniquem
 | Niveau FPS, armes, ennemis, boss | Primitives Three.js assemblées en code (Box, Cylinder, Cone, Icosahedron...) | `src/modes/fps/FPSLevel.js`, `Weapons.js`, `Enemies.js`, `Boss.js` |
 | Texture "blocky" des murs/sols du FPS | `THREE.CanvasTexture` dessinée par code (petit canvas, `NearestFilter`), pas de fichier image | `src/modes/fps/FPSLevel.js` (`blockyTexture()`) |
 | Signalétique de danger FPS (panneau, rayures) | `THREE.CanvasTexture` dessinée par code, pas de fichier image | `src/modes/fps/FPSLevel.js` (`warningSignTexture()`, `hazardStripeTexture()`) |
-| Musique (house piano) | Synthèse WebAudio en temps réel (oscillateurs + bruit filtré), pas de fichier audio | `src/audio/MusicEngine.js` |
+| Musique — presets "house" (karting/super-héros/FPS/aventure par défaut) | Synthèse WebAudio en temps réel (oscillateurs + bruit filtré), pas de fichier audio | `src/audio/MusicEngine.js` |
+| Musique — identité par niveau Aventure (jungle/égouts/espace/temple + boss + jingles victoire/game over) et par circuit Karting (urbain/montagne/nocturne + menu + jingle de victoire) | Synthèse WebAudio en temps réel, composition PURE (accords/patterns, sans API Web Audio) séparée du rendu — voir docs/architecture.md, "Identité musicale par niveau (Aventure)" et "Identité musicale Karting" | `src/audio/MusicThemes.js` (composition), `src/audio/MusicEngine.js` (rendu) |
 | Effets sonores (saut, collecte, attaque, menu, course...) | Synthèse WebAudio (oscillateurs/bruit), générés à l'appel | `src/audio/AudioManager.js` |
 | Décor du mode Rythme (tunnel néon, lanes, notes, arches d'arrière-plan) | Primitives Three.js (Box/Torus) + `InstancedMesh` pour les notes, matériaux de couleur unie + `emissive` (pas de texture — le rendu "néon" vient de l'émissif, pas d'un asset) | `src/modes/rhythm/RhythmMode.js`, `NoteManager.js` |
 | Les 3 morceaux intégrés du mode Rythme (audio + charts de notes) | Synthèse WebAudio hors-ligne (`OfflineAudioContext`, aucun fichier) pour l'audio ; charts JSON **générés** (committés, pas écrits à la main) depuis la même grille rythmique que l'audio, garantissant la synchronisation | `src/modes/rhythm/ProceduralTrack.js`, `public/charts/*/*.json` (voir `scripts/generate-rhythm-charts.mjs`) |
 
 ## Musique procédurale : pourquoi pas un fichier audio téléchargé
 
-Une bibliothèque libre (CC0/domaine public) de "house piano" énergique et cohérente avec
-l'esthétique du jeu, prête à boucler proprement sur deux variantes (calme/exploration et
-intense/course), n'a pas été trouvée avec une licence suffisamment claire pour être documentée
-avec confiance ici. Plutôt que d'intégrer un fichier dont la licence serait incertaine,
-`MusicEngine.js` génère la musique **en direct** (kick 4 temps, clap, hi-hats, basse, arpèges de
-piano en accords) : deux presets (BPM et intensité différents pour aventure/karting), et surtout
-**aucune coupure de boucle possible** puisque rien n'est lu depuis un fichier borné — la musique
-est composée note par note en continu tant que le mode tourne.
+Une bibliothèque libre (CC0/domaine public) de musique énergique et cohérente avec l'esthétique
+du jeu, prête à boucler proprement sur toutes les identités voulues, n'a pas été trouvée avec une
+licence suffisamment claire pour être documentée avec confiance ici. Plutôt que d'intégrer un
+fichier dont la licence serait incertaine, `MusicEngine.js` génère la musique **en direct**, et
+surtout **aucune coupure de boucle possible** puisque rien n'est lu depuis un fichier borné — la
+musique est composée note par note en continu tant que le mode tourne. Ça vaut aussi bien pour :
+
+- le moteur "house" d'origine (kick 4 temps, clap, hi-hats, basse, arpèges de piano en accords),
+  4 presets BPM/intensité (karting/super-héros/FPS/aventure par défaut) ;
+- les 5 identités musicales de la campagne Aventure + les 2 jingles courts (voir
+  `docs/architecture.md`, "Identité musicale par niveau (Aventure)") — instruments dédiés par
+  niveau (marimba/tom tribal en Jungle, clavinet/clangs métalliques en Égouts, arpégiateur/sub
+  bass en Espace, nappe/cloche en Temple, cuivres/basse funk pour le Boss), inspirés de l'énergie
+  générale des platformers 3D rétro **sans jamais en reprendre une mélodie, un sample ou un
+  arrangement précis** — voir "Résumé" ci-dessus ;
+- les 3 identités musicales des circuits Karting + le menu + le jingle de victoire (voir
+  `docs/architecture.md`, "Identité musicale Karting") — basse acid/synthés résonants inspirés de
+  l'esthétique arcade racing électronique de la fin des années 90 (WipEout, Ridge Racer), même
+  principe : **aucune mélodie, sample ou morceau repris**, uniquement des techniques de synthèse
+  génériques du genre (filtre résonant type TB-303, arpégiateur, sub bass).
 
 ## Exception assumée : mp3 personnels du mode Rythme
 
